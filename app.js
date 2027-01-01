@@ -18,7 +18,7 @@ let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink
 return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
 ${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?fmt(e.amount)+' × '+esc(e.unit):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
-<div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
+<div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button> <button class=calcLink onclick="calculator()">Calculate goal</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function favoriteId(e){
  return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.amount])
 }
@@ -107,10 +107,87 @@ if(!r.ok){if(box.req==id){box.textContent=r.message;if([403,428].includes(r.stat
 let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g'}]:[]})
 if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · For 50 g, use 0.5 servings.','No matches with calories. Try another name or enter manually.')}
 catch{if(box.req==id)box.textContent='USDA search unavailable. Enter the label details below or try again later.'}}
-function settings(){show('Daily goals',`<p>These starting values are editable examples. Changes apply to all days. Exercise stays separate from calories eaten.</p>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
+const activityLevels=[
+ [1.2,'Mostly seated, little exercise'],
+ [1.375,'Light exercise 1–3 days/week'],
+ [1.465,'Moderate exercise 4–5 days/week'],
+ [1.55,'Daily activity or hard exercise 3–4 days/week'],
+ [1.725,'Hard exercise 6–7 days/week'],
+ [1.9,'Physical job plus hard training']
+]
+function estimate(p){
+ const {age,sex,kg,cm,activity}=p
+ if(!Number.isFinite(kg)||!Number.isFinite(cm)||!Number.isInteger(age)||age<18||age>80||!['male','female'].includes(sex)||!(kg>=25&&kg<=600&&cm>=100&&cm<=260)||!activityLevels.some(([x])=>x===activity))return null
+ const resting=10*kg+6.25*cm-5*age+(sex==='male'?5:-161)
+ const maintenance=Math.round(resting*activity)
+ const minimum=sex==='male'?1500:1200
+ const low=kg/(cm/100)**2<18.5
+ return {maintenance,resting:Math.round(resting),low,minimum,options:[0,250,500,750,1000].map(cut=>({cut,target:maintenance-cut,allowed:maintenance-cut>=minimum&&(!cut||!low)}))}
+}
+function calculator(p=data.calculator||{}){
+ const metric=p.units==='metric'
+ const number=(name,label,value,min,max,step='any')=>`<label>${label}<input required type=number name="${name}" inputmode="${step===1?'numeric':'decimal'}" min="${min}" max="${max}" step="${step}" value="${Number.isFinite(value)?value:''}"></label>`
+ const round=n=>Math.round(n*100)/100
+ const height=round(p.cm/2.54)
+ show('Calorie calculator',`
+ <p>Estimate how much to eat each day to maintain your weight or lose weight. For adults 18–80. Skip this calculator during pregnancy or breastfeeding.</p>
+ <div class=pair><label>Units<select name=units><option value=us>lb · ft / in</option><option value=metric ${metric?'selected':''}>kg · cm</option></select></label>
+ ${number('age','Age (years)',p.age,18,80,1)}</div>
+ <div class=pair><label>Sex for formula<select name=sex required><option value="">Choose</option><option value=male ${p.sex==='male'?'selected':''}>Male</option><option value=female ${p.sex==='female'?'selected':''}>Female</option></select></label>
+ ${number('weight',metric?'Weight (kg)':'Weight (lb)',round(metric?p.kg:p.kg/0.45359237),1,1400)}</div>
+ ${metric?number('height','Height (cm)',round(p.cm),100,260):'<div class=pair>'+number('feet','Height (ft)',Math.floor(height/12),3,8,1)+number('inches','Inches',round(height-Math.floor(height/12)*12),0,11.99)+'</div>'}
+ <label>Usual activity<select name=activity required><option value="">Choose your typical week</option>${activityLevels.map(([n,label])=>`<option value="${n}" ${n===p.activity?'selected':''}>${label}</option>`).join('')}</select></label>
+ <small>Include your normal walking and workouts. Logged exercise won’t increase your food goal.</small>
+ <button class=primary>Compare daily targets</button>
+ <small>Inputs stay on this device and are included in backups when you apply a goal.</small>`,v=>{
+ const profile=readProfile(v,metric)
+ if(!estimate(profile))return $('#notice').textContent='Check age, height (100–260 cm) and weight (25–600 kg).'
+ plannerResults(profile)
+ })
+ form.oninput=null
+ form.elements.units.onchange=()=>calculator(readProfile(Object.fromEntries(new FormData(form)),metric))
+}
+function readProfile(v,metric){
+ return {age:+v.age||undefined,sex:v.sex,activity:+v.activity,units:v.units,
+ kg:v.weight?+v.weight*(metric?1:0.45359237):undefined,
+ cm:metric?(+v.height||undefined):v.feet?(12*+v.feet+Number(v.inches||0))*2.54:undefined}
+}
+function plannerResults(p){
+ const {maintenance,resting,low,minimum,options}=estimate(p)
+ const selected=options.find(x=>x.allowed&&x.target===data.goals.Food)?.cut??0
+ const rows=options.filter(x=>x.allowed).map(({cut,target})=>`<label class=planRow>
+ <input type=radio name=cut required value="${cut}" ${cut===selected?'checked':''}>
+ <span>${cut?'≈ '+cut/500+' lb/week loss':'Maintain weight'}<small>${cut?fmt(cut)+' fewer per day':'No deficit'}</small></span>
+ <b>${fmt(target)}</b></label>`).join('')
+ show('Daily calorie targets',`
+ <div class=planTotal>Estimated maintenance<strong>${fmt(maintenance)} kcal/day</strong><small>Resting estimate ${fmt(resting)} × ${p.activity} activity factor</small></div>
+ <p>Choose a daily food goal in kcal. Weekly changes are rough estimates. Recalculate as your weight or activity changes.</p>
+ <div>${rows}</div>
+ ${low?'<p>Weight loss options are hidden for a low weight relative to height. Check with a clinician before changing your intake.</p>':''}
+ ${options.some(x=>x.target<minimum)?'<small>Targets below '+fmt(minimum)+' kcal/day are hidden. Ask a clinician about individual needs.</small>':''}
+ ${rows?'<button class=primary id=applyPlan>Apply daily goal</button>':''}
+ <button type=button id=revisePlan class=soft>Edit inputs</button>
+ <small>Mifflin–St Jeor estimate. Applying a goal replaces the current '+fmt(data.goals.Food)+' kcal goal across all days. Food entries stay unchanged.</small>`,v=>{
+ const choice=options.find(x=>x.allowed&&x.cut===Number(v.cut))
+ if(!choice)return
+ const d=structuredClone(data)
+ d.calculator=p
+ d.goals.Food=choice.target
+ save(d)
+ })
+ $('#revisePlan').onclick=()=>calculator(p)
+ form.oninput=()=>{
+ const choice=options.find(x=>x.cut===Number(form.elements.cut?.value))
+ if(choice?.allowed)$('#applyPlan').textContent='Use '+fmt(choice.target)+' kcal/day'
+ }
+ form.oninput()
+}
+
+function settings(){show('Daily goals',`<p>Goals apply to all days. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
+if(d.calculator&&!estimate(d.calculator))throw Error()
 d.favorites??=data.favorites||[]
 if(!Array.isArray(d.favorites)||!d.favorites.every(e=>meals.includes(e.kind)&&typeof e.name==='string'&&e.name.trim()&&typeof e.unit==='string'&&e.unit.trim()&&valid(e.cal)&&valid(e.amount)&&e.amount>0))throw Error()
 if(confirm('Replace current entries, favorites and goals with this backup?'))save(d)
