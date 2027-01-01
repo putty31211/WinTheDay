@@ -1,12 +1,12 @@
-const cacheName='win-the-day-v16'
-const assets=['./','./index.html','./app.js','./hills.svg','./icon.svg','./manifest.webmanifest','./icon-192.png','./icon-512.png']
+const cacheName='win-the-day-v17'
+const assets=['./','./index.html','./app.js','./barcode.js','./reader.js','./hills.svg','./icon.svg','./manifest.webmanifest','./icon-192.png','./icon-512.png']
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const c=await caches.open(cacheName)
  await c.addAll(assets.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))
  await self.skipWaiting()
 })()))
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
- await caches.delete('win-the-day-v15')
+ await caches.delete('win-the-day-v16')
  await self.clients.claim()
 })()))
 self.addEventListener('fetch',event=>{
