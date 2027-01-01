@@ -711,7 +711,7 @@ function edit(k,i=-1,fav=-1){
 let e=data.favorites?.[fav]||data.days[day]?.[i]||{},food=meals.includes(k),index=types.indexOf(k)
 show(fav>=0?'Edit favorite':(i<0?'Add ':'Edit ')+(food?'food':k.toLowerCase()),(food?`
 ${fav<0&&data.favorites?.length?`<details><summary>★ Choose a favorite</summary>${data.favorites.map((x,j)=>`<button type=button class=entry onclick="pickFavorite(${j})"><div>${favoriteDetails(x)}</div></button>`).join('')}</details>`:''}
-<div class=pair><input type=search aria-label="Search USDA" placeholder="Search USDA foods" id=q maxlength=80><button type=button class=soft style="flex:none" onclick="lookup()">Search</button></div><div id=foodStatus></div><div id=results></div>
+<div class=pair><input type=search aria-label="Search USDA" placeholder="Search USDA foods" id=q maxlength=80><button type=button class=soft style="flex:none" onclick="lookup()">Search</button></div><div id=foodStatus></div><div id=results aria-live=polite></div>
 <label>Meal<select name=kind>${meals.map(m=>'<option '+(m==k?'selected':'')+'>'+m+'</option>').join('')}</select></label>
 ${field('name','Food name',e.name)}<div class=pair>${field('unit','Serving size',e.unit||'1 serving')}${num('cal','kcal per serving',e.cal)}</div>
 ${portionFields(fav>=0)}${fav<0?'<label class=starBox><input type=checkbox name=star> ★ Save as favorite</label>':''}`:
@@ -724,7 +724,8 @@ const item={kind:v.kind||k,...portion,...(food?{name:v.name.trim(),unit:v.unit.t
 if(fav>=0){const d=structuredClone(data);saveFavorite(d,item,fav);save(d)}
 else put(item,i,food&&v.star==='on')})
 if(i>=0)$('#del').onclick=()=>{if(confirm('Delete this entry?'))put(null,i)}
-if(food){connection($('#foodStatus'));$('#q').onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();lookup()}}
+if(food){connection($('#foodStatus'));$('#q').oninput=()=>{const box=$('#results');if(box.req){box.req++;box.textContent=''}}
+$('#q').onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();lookup()}}
 form.oninput=updatePortion
 initPortion(e)
 let recent=Object.keys(data.days).sort().reverse().flatMap(d=>data.days[d].slice().reverse()).filter(x=>meals.includes(x.kind))
@@ -732,14 +733,56 @@ results(recent.filter((x,j)=>recent.findIndex(y=>y.name==x.name)==j).slice(0,5),
 else form.oninput=null}
 function results(list,title,msg){choices=list;$('#results').innerHTML=list.length?'<small>'+title+'</small>'+list.map((x,i)=>`<button type=button class=entry onclick="choose(${i})">${esc(x.name)}<span>${fmt(x.cal)} kcal / ${esc(x.unit)}</span></button>`).join(''):'<p>'+msg+'</p>'}
 function choose(i){let e=choices[i];for(let n of ['name','cal','unit','amount'])form.elements[n].value=e[n];$('#results').innerHTML='';initPortion(e);if(e.byWeight&&!form.elements.amount.disabled){form.elements.amount.value='';updatePortion()}}
+function kcalPer100(f){
+ const nutrients=Array.isArray(f?.foodNutrients)?f.foodNutrients:[]
+ for(const n of nutrients){
+  if(!n)continue
+  const id=Number(n.nutrientId??n.nutrient?.id)
+  const unit=String(n.unitName??n.nutrient?.unitName??'').trim().toLowerCase()
+  const energy=[1008,2047,2048].includes(id)
+  if(!energy&&!/^energy\b/i.test(n.nutrientName??n.nutrient?.name??''))continue
+  if(unit!=='kcal'&&!(energy&&!unit))continue
+  const value=n.value??n.amount
+  if(value==null||!String(value).trim())continue
+  const result=Number(value)
+  if(Number.isFinite(result)&&result>=0)return result
+ }
+ return null
+}
+function foodMatches(foods){
+ const items=[]
+ for(const f of foods){
+  if(typeof f?.description!=='string'||!f.description.trim())continue
+  const cal=kcalPer100(f)
+  if(cal===null)continue
+  const brand=f.brandOwner||f.brandName
+  items.push({name:(f.description+(brand?' · '+brand:'')).slice(0,150),cal,amount:1,unit:'100 g',byWeight:true,gramsPerServing:100})
+ }
+ return items
+}
 async function lookup(){
-let box=$('#results'),q=$('#q').value.trim();if(!q)return
-box.textContent='Searching USDA…';let id=box.req=Date.now()
-try{let r=await usda('search',{q})
-if(!r.ok){if(box.req==id){box.textContent=r.message;if([403,428].includes(r.status))box.append(connectButton())}return}
-let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g',byWeight:true,gramsPerServing:100}]:[]})
-if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · Enter grams or servings after choosing a food.','No matches with calories. Try another name or enter manually.')}
-catch{if(box.req==id)box.textContent='USDA search unavailable. Enter the label details below or try again later.'}}
+ const box=$('#results'),input=$('#q'),q=input.value.trim()
+ const id=box.req=(box.req||0)+1
+ box.scrollTop=0
+ if(!q){box.textContent='Enter a food name to search.';input.focus();return}
+ input.blur()
+ box.textContent='Searching USDA…'
+ const current=()=>box===$('#results')&&box.req===id&&input.value.trim()===q
+ const r=await usda('search',{q})
+ if(!current())return
+ if(!r.ok){
+  box.textContent=r.message+' '
+  if(r.status===403)box.append(connectButton('Replace USDA key'))
+  else if(r.status!==428&&r.status!==429){
+   const retry=document.createElement('button')
+   retry.type='button';retry.className='soft';retry.textContent='Retry';retry.onclick=lookup;box.append(retry)
+  }
+  return
+ }
+ const list=foodMatches(r.body.foods)
+ results(list,'USDA FoodData Central · Choose a food to log grams or servings.',r.body.foods.length?'USDA returned foods without calorie values. Try another name or enter the label manually.':'No USDA matches. Try a shorter name or enter the food manually.')
+ box.scrollTop=0
+}
 const activityLevels=[
  [1.2,'Mostly seated, little exercise'],
  [1.375,'Light exercise 1–3 days/week'],
@@ -874,9 +917,9 @@ async function usda(action,fields={}){
  const response=await fetch(url,{headers:{'X-Api-Key':token},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(14000)})
  if([401,403].includes(response.status))return fail('USDA rejected this key. Check the key and try again.',403)
  if(response.status===429)return fail('USDA search limit reached. Try again later.',429)
- if(!response.ok)throw Error()
+ if(!response.ok)return fail('USDA returned an error ('+response.status+'). Try again shortly.',response.status)
  const body=await response.json()
- if(!Array.isArray(body.foods)||(connecting&&!body.foods.length))throw Error()
+ if(!Array.isArray(body?.foods)||(connecting&&!body.foods.length))return fail('USDA returned an unexpected response. Please retry.',502)
  if(connecting){
   if(fields.password){
    try{
@@ -888,7 +931,11 @@ async function usda(action,fields={}){
   activeKey=token
  }
  return {ok:true,body}
- }catch{return fail('Unable to reach USDA. Check your internet connection and try again.')}
+ }catch(err){
+ if(err.name==='TimeoutError'||err.name==='AbortError')return fail('USDA took too long to respond.',408)
+ if(err.name==='SyntaxError')return fail('USDA sent an unreadable response.',502)
+ return fail('Unable to reach USDA. Check your connection and retry.',503)
+ }
 }
 function connectButton(label=localStorage.getItem(vault)?'Unlock USDA key':'Connect USDA key'){
  const b=document.createElement('button')
@@ -907,7 +954,7 @@ async function connection(el){
 function setupKey(replace=false){
  const saved=!!localStorage.getItem(vault),unlock=saved&&!replace&&!activeKey
  const d=document.createElement('dialog')
- d.innerHTML=`<div class=line><button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><button aria-label="Close" class=soft>✕</button></div>
+ d.innerHTML=`<div class=line><h2>USDA food search</h2><button aria-label="Close" class=soft>✕</button></div>
  <form autocomplete=off>
  ${unlock?'<p>Unlock your saved key for this session.</p>':`<p><a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer">Get a free USDA API key</a> or paste yours below. It goes directly to USDA.</p>
  <label>Personal API key<input name=token type=password required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="40-character key"></label>
@@ -919,7 +966,7 @@ function setupKey(replace=false){
  <p role=status></p></form>`
  document.body.append(d)
  const f=d.querySelector('form'),note=f.querySelector('[role=status]')
- d.querySelector('button').onclick=()=>d.close()
+ d.querySelector('[aria-label=Close]').onclick=()=>d.close()
  d.onclose=()=>{f.reset();d.remove()}
  if(unlock)d.querySelector('#replace').onclick=()=>{d.close();setupKey(true)}
  async function update(action){
@@ -930,7 +977,7 @@ function setupKey(replace=false){
  if(!r.ok){note.textContent=r.message;return}
  f.reset();f.replaceChildren(note)
  note.textContent=action==='forget'?'Device key removed.':unlock?'Food search unlocked.':localStorage.getItem(vault)?'USDA verified your key. Encrypted key saved.':'USDA verified your key for this session.'
- d.querySelector('button').textContent='Done'
+ d.querySelector('[aria-label=Close]').textContent='Done'
  const el=$('#foodStatus')||$('#connection')
  if(el){el.hidden=false;connection(el)}
  if($('#results')&&$('#q').value.trim()&&activeKey)lookup()
