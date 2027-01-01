@@ -72,6 +72,18 @@ form #basisLabel[hidden]{display:none}
 .medCard b{font-size:17px;overflow-wrap:anywhere}
 .medCard label{display:flex;gap:8px;align-items:center;justify-content:center;background:white;border-radius:13px;min-height:46px;padding:8px 12px;font-size:14px;font-weight:650;cursor:pointer}
 .medCard input{width:22px;height:22px;min-height:22px;accent-color:#157858;margin:0;padding:0}
+
+.scoreLine{margin:-12px 0 10px}
+.scoreLine .dayScore{margin:0}
+.scaleIcon,.trendAccess{background:none;color:#686481}
+.scaleIcon{width:44px;padding:10px}
+.scaleIcon svg{width:20px;height:20px}
+.trendAccess{margin-top:10px;font-size:15px;background:white;border:1px solid #e5e3f2}
+.weightPlot{width:100%;height:auto;display:block;margin-top:8px}
+.weightStats{background:#eeeaff;padding:16px;border-radius:16px;display:grid;grid-template-columns:1fr 1fr;color:#503c99;gap:10px;font-size:14px}
+.weightStats b{display:block;font-size:21px;margin-top:4px}
+.weightTools{margin:16px 0}
+dialog[aria-label="Weight trend"]>div:first-child{position:sticky;top:-21px;background:white;padding:8px 0;z-index:1}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer>Manual logs saved on this device · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>

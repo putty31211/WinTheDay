@@ -58,6 +58,120 @@ function reportDays(period,now=today()){
 function badge(r){
  return `<span class="verdict ${r.state}">${states[r.state].join(' ')}</span>`
 }
+icons.Scale='M6 3h12q3 0 3 3v12q0 3-3 3H6q-3 0-3-3V6q0-3 3-3ZM7 8q5-4 10 0l-2 4H9zM12 12l2-3'
+const weightKey=key+':weigh-ins'
+function weightLog(){
+ return JSON.parse(localStorage.getItem(weightKey)||'null')||{unit:'lb',days:{}}
+}
+function weightValue(entry,unit){
+ if(entry.unit===unit)return entry.value
+ return entry.unit==='lb'?entry.value*0.45359237:entry.value/0.45359237
+}
+function changeWeight(k,value,unit){
+ if(!/^\d{4}-\d\d-\d\d$/.test(k)||k>today()||localKey(date(k))!==k)throw Error('Choose today or a past date.')
+ const log=weightLog()
+ if(value===null)delete log.days[k]
+ else{
+  if(!['kg','lb'].includes(unit)||!Number.isFinite(value)||value<=0||value>9999)throw Error('Enter a positive weight in lb or kg.')
+  log.days[k]={value,unit}
+  log.unit=unit
+ }
+ localStorage.setItem(weightKey,JSON.stringify(log))
+}
+function weightPoints(log,period){
+ const days=period==='all'?null:reportDays(period)
+ const from=days?days[0].k:'',to=days?days.at(-1).k:today()
+ return Object.keys(log.days).filter(k=>k>=from&&k<=to).sort().map(k=>({k,v:weightValue(log.days[k],log.unit)}))
+}
+function weightChart(points){
+ if(points.length<2)return '<p>Add a second weigh-in on another date to see a trend.</p>'
+ const values=points.map(p=>p.v),min=Math.min(...values),max=Math.max(...values)
+ const mid=(max+min)/2,half=Math.max(1,(max-min)*0.65)
+ const stamp=k=>Date.parse(k+'T00:00:00Z')
+ const first=stamp(points[0].k),span=stamp(points.at(-1).k)-first
+ const xy=points.map(p=>[61+250*(stamp(p.k)-first)/span,84-64*(p.v-mid)/half])
+ return `<svg class=weightPlot viewBox="0 0 320 166" role=img aria-label="Weight trend by date. Measurements listed below.">
+ ${[-1,0,1].map(n=>`<path d="M61 ${84+64*n}H311" stroke="#ded9ef" stroke-dasharray="4 3"/><text x="53" y="${89+64*n}" text-anchor="end" fill="#615e78" font-size="12">${fmt(mid-half*n)}</text>`).join('')}
+ <polyline points="${xy.map(pair=>pair.join(',')).join(' ')}" fill="none" stroke="#6242d8" stroke-width="2.6" stroke-linejoin="round"/>
+ ${xy.map(([x,y])=>`<circle cx="${x}" cy="${y}" r="${xy.length>45?1.6:4}" fill="#6242d8"/>`).join('')}</svg>
+ <div class=line><small>${pretty(points[0].k)}</small><small>${pretty(points.at(-1).k)}</small></div>`
+}
+let privateView=null
+function hideWeight(){
+ if(!privateView)return
+ const d=privateView
+ privateView=null
+ d.close()
+ d.remove()
+}
+function weightDialog(title,html){
+ hideWeight()
+ const d=document.createElement('dialog')
+ privateView=d
+ d.setAttribute('aria-label',title)
+ d.innerHTML=`<div class=line><h2>${title}</h2><button class=soft type=button onclick="hideWeight()">Hide</button></div>${html}`
+ d.onclose=()=>{if(privateView===d)hideWeight()}
+ document.body.append(d)
+ d.showModal()
+ return d
+}
+if(typeof window!=='undefined'){
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)hideWeight()})
+ window.addEventListener('pagehide',hideWeight)
+}
+function weighIn(k,back=''){
+ const log=weightLog(),old=log.days[k],unit=old?.unit||log.unit
+ const d=weightDialog('Weigh-in',`<form autocomplete=off>
+ <p>${pretty(k)}${old?' · Entry saved':''}</p>
+ <div class=pair><label>Weight<input name=reading inputmode=decimal type=password required maxlength=8 autocomplete=off value="${old?.value??''}"></label>
+ <label style="flex:0 0 86px">Unit<select name=unit><option value=lb>lb</option><option value=kg>kg</option></select></label></div>
+ <button type=button class=soft id=revealWeight>Show value</button>
+ <button class=primary>${old?'Update':'Save'} weigh-in</button>
+ ${old?'<button type=button class=danger id=removeReading>Delete weigh-in</button>':''}
+ <small>Optional. Stored in this browser or installed app only. Excluded from backups and daily scores.</small>
+ <p role=alert></p></form>`)
+ const f=d.querySelector('form'),input=f.elements.reading,button=d.querySelector('#revealWeight')
+ f.elements.unit.value=unit
+ button.onclick=()=>{
+  input.type=input.type==='password'?'text':'password'
+  button.textContent=input.type==='password'?'Show value':'Hide value'
+ }
+ f.elements.unit.onchange=()=>{
+  const n=Number(input.value.replace(',','.'))
+  if(n>0)input.value=Number((f.elements.unit.value==='kg'?n*0.45359237:n/0.45359237).toFixed(2))
+ }
+ function commit(value){
+  try{
+   changeWeight(k,value,f.elements.unit.value)
+   hideWeight()
+   if(back)weightReport(back)
+   else{
+    const el=$('#scaleFeedback')
+    if(el){el.textContent=value===null?'Removed':'Saved ✓';setTimeout(()=>el.textContent='',2400)}
+   }
+  }catch(err){d.querySelector('[role=alert]').textContent=err instanceof RangeError?err.message:'Check the weight and available device storage.'}
+ }
+ f.onsubmit=ev=>{
+  ev.preventDefault()
+  const raw=input.value.trim().replace(',','.')
+  if(!/^\d{1,4}(\.\d{1,2})?$/.test(raw)||+raw<=0){d.querySelector('[role=alert]').textContent='Use a positive number with up to two decimal places.';return}
+  commit(+raw)
+ }
+ if(old)d.querySelector('#removeReading').onclick=()=>{if(confirm('Delete this weigh-in?'))commit(null)}
+ input.focus()
+ input.select()
+}
+function weightReport(period='all'){
+ const log=weightLog(),points=weightPoints(log,period),u=log.unit
+ const start=points[0],end=points.at(-1),delta=end?Math.round((end.v-start.v)*100)/100:0
+ const stats=points.length?`<div class=weightStats><div>Latest<b>${fmt(end.v)} ${u}</b></div><div>Change<b>${points.length<2?'—':(delta>0?'+':'')+fmt(delta)+' '+u}</b></div></div>
+ ${weightChart(points)}
+ <small>Only recorded dates are used. Tap an entry to edit it.</small>
+ ${points.slice().reverse().map(p=>`<button class=entry onclick="weighIn('${p.k}','${period}')">${pretty(p.k)}<span>${fmt(p.v)} ${u}</span></button>`).join('')}`:'<p>No weigh-ins in this period. Use the scale icon beside Daily score to log any day.</p>'
+ const d=weightDialog('Weight trend',`<div class="line weightTools"><select class=range aria-label="Weight period">${['all','7','week','30','month','90','quarter','180','365'].map(x=>`<option value="${x}" ${period===x?'selected':''}>${windows[x]||'All time'}</option>`).join('')}</select><button class=soft onclick="weighIn(today(),'all')">Weigh in</button></div>${stats}`)
+ d.querySelector('select').onchange=ev=>weightReport(ev.target.value)
+}
+
 function reportPage(){
  const days=reportDays(range),count=s=>days.filter(r=>r.state===s).length
  const wins=count('win'),losses=count('loss'),scored=wins+losses
@@ -82,6 +196,7 @@ function reportPage(){
  <div class=scoreStats>${[[wins,'Wins'],[losses,'Losses'],[scored?Math.round(100*wins/scored)+'%':'—','Win rate'],[best,'Best streak']].map(([v,s])=>`<div><b>${v}</b><small>${s}</small></div>`).join('')}</div>
  <p>${scored} completed · ${count('partial')} incomplete · ${count('empty')} without logs</p>
  ${live?`<button class=todayState onclick="dayBreakdown('${current.k}')">Today ${badge(current)}</button>`:''}</article>
+ <button class=trendAccess onclick="weightReport()">${icon('Scale')} Weight trend</button>
  <article class=ruleBox><div class=line><h2>How to win</h2><button class=soft onclick="editRules()">Edit rules</button></div>
  <p>Stay at or below your calories. Average at least ${average}% across water, steps and exercise, with each at ${min}% or more. Each counts up to 100%.</p>
  <small>Only past days with all four logs count toward win rate. Gaps break a streak. Today stays provisional until midnight.</small></article>
@@ -199,7 +314,7 @@ let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink
 return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
 ${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?portionText(e):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
-${reminderCard(day)}<button class=dayScore onclick="dayBreakdown('${day}')">${badge(dayResult(day))}<span>Daily score</span></button><div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
+${reminderCard(day)}<div class="line scoreLine"><button class=dayScore onclick="dayBreakdown('${day}')">${badge(dayResult(day))}<span>Daily score</span></button><div class=pair><small role=status id=scaleFeedback></small><button class=scaleIcon aria-label="Weigh in" onclick="weighIn('${day}')">${icon('Scale')}</button></div></div><div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function favoriteId(e){
  return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.byWeight?["g",e.gramsPerServing]:e.amount])
 }
@@ -440,7 +555,7 @@ function plannerResults(p){
  form.oninput()
 }
 
-function settings(){show('Settings',`<button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Settings',`<button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude weigh-ins, Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
