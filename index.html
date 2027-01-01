@@ -27,6 +27,43 @@ form .planRow{display:flex;align-items:center;gap:10px;border:1px solid #e4e2f0;
 .portionMode button[aria-pressed=true]{background:#6040d5;color:white}
 form #basisLabel[hidden]{display:none}
 #sub{color:#5035ac;font-weight:600}
+.dayScore,.todayState{background:none;padding:0;gap:10px;color:#52458e;font-size:14px}
+.dayScore{margin:-14px 0 10px}
+.verdict{display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:10px;font-size:14px;font-weight:600}
+.win,.ahead{background:#daf6ea;color:#096746}
+.loss{background:#ffebe5;color:#aa3925}
+.partial{background:#fff1cc;color:#875408}
+.empty{background:#f1f2f8;color:#67697d}
+.open{background:#ede8ff;color:#5836bb}
+.range{width:auto;margin:0;max-width:57%;padding:10px 12px}
+.scorecard{background:linear-gradient(115deg,#e3dcff,#f0edff);color:#302263}
+.scoreStats{display:grid;grid-template-columns:repeat(4,1fr);margin:20px 0;gap:5px}
+.scoreStats b{font-size:clamp(23px,4vw,36px);letter-spacing:-1px}
+.scoreStats small,.scorecard p{color:#554d78}
+.todayState{margin-top:9px}.todayState .verdict{outline:1px solid #c9bfef}
+.ruleBox,.reportBody{margin-top:14px}
+.ruleBox p,.reportBody p{margin-top:8px;color:#48455f}
+.ruleBox small{margin-top:8px}
+.legend{display:flex;flex-wrap:wrap;gap:6px}
+.calendars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,345px),1fr));gap:22px;margin-top:20px}
+.month{max-width:620px;width:100%;margin-inline:auto}
+.month h2{font-size:18px}
+.weekGrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-top:10px;text-align:center}
+.weekGrid small{font-size:13px}
+.weekGrid button{flex-direction:column;gap:1px;padding:6px 0;border-radius:11px;font-size:16px;min-height:50px}
+.weekGrid button span{font-size:14px;line-height:1}
+.weekGrid .open,.weekGrid .ahead{box-shadow:inset 0 0 0 2px #704ddc}
+@media(max-width:760px){
+ header{flex-wrap:wrap;gap:9px;padding-bottom:5px}
+ nav{width:100%;justify-content:space-between}
+ nav button{flex:1;display:flex;flex-direction:column;gap:3px;padding:7px 2px}
+ nav span{display:block;font-size:13px}
+ nav svg{height:19px;width:19px}
+ .legend .verdict{font-size:12px;padding:5px 6px}
+ .scoreStats small{font-size:13px}
+ .weekGrid{gap:4px}
+ .reportBody{padding:15px 11px}
+}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer>Manual logs saved on this device · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>

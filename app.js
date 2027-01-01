@@ -9,16 +9,121 @@ function save(d){$('#foodToast').hidden=true;try{localStorage.setItem(key,JSON.s
 function go(k){day=k;historyMode=false;render();scrollTo(0,0)}
 function shift(n){let d=date(day);d.setDate(d.getDate()+n);go(d.toLocaleDateString('sv-SE'))}
 function total(k,list){return list.reduce((a,e)=>a+(e.kind==k?e.amount:k=='Food'&&meals.includes(e.kind)?e.cal*e.amount:0),0)}
+icons.Reports='M4 20V10h4v10zm6 0V4h4v16zm6 0V8h4v12z'
+let range='7'
+const windows={'7':'7 days','30':'30 days','90':'90 days','180':'180 days','365':'365 days',week:'Last week',month:'Last month',quarter:'Last 3 months'}
+const states={win:['Win','✓'],loss:['Loss','×'],partial:['Incomplete','◐'],empty:['No log','–'],open:['In progress','…'],ahead:['Winning so far','✓']}
+const goalsFor=k=>{
+ const changes=data.goalHistory||{}
+ const since=Object.keys(changes).sort().reverse().find(d=>d<=k)
+ return since?changes[since]:data.goals
+}
+function saveGoals(d){
+ d.goalHistory??={'0000-00-00':{...data.goals}}
+ d.goalHistory[today()]={...d.goals}
+ save(d)
+}
+function rules(){return data.winRules||{average:85,min:60}}
+function dayResult(k,now=today()){
+ const entries=data.days[k]||[],g=goalsFor(k),watch=stepsByDay[k]
+ const values={Food:Math.round(total('Food',entries)*100)/100,Water:total('Water',entries),Steps:watch?.steps??total('Steps',entries),Exercise:total('Exercise',entries)}
+ const labels={Food:'Calories',Water:'Water',Steps:'Steps',Exercise:'Exercise'}
+ const missing=Object.keys(labels).filter(x=>x==='Food'?!values.Food:x==='Steps'&&watch?false:!entries.some(e=>e.kind===x))
+ const percentages=types.map(x=>Math.min(100,100*values[x]/g[x]))
+ const score=percentages.reduce((a,b)=>a+b,0)/3
+ const {min,average}=rules()
+ const short=types.filter((x,i)=>percentages[i]+1e-8<min)
+ const issues=[]
+ if(values.Food>g.Food)issues.push(fmt(values.Food-g.Food)+' kcal over goal')
+ if(short.length)issues.push(short.join(' and ')+' below '+min+'%')
+ if(score+1e-8<average)issues.push('Average below '+average+'%')
+ const pass=!missing.length&&!issues.length
+ const state=k===now?(pass?'ahead':'open'):!entries.length&&!watch?'empty':missing.length?'partial':pass?'win':'loss'
+ const reason=missing.length?'Missing logs for '+missing.map(x=>labels[x].toLowerCase()).join(', ')+'.':pass?'Calories within goal and all activity and water thresholds met.':issues.join(' · ')+'.'
+ return {k,g,values,labels,score,state,reason,missing}
+}
+function localKey(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function reportDays(period,now=today()){
+ const end=date(now),start=date(now)
+ if(period==='week'){
+  end.setDate(end.getDate()-end.getDay()-1)
+  start.setTime(+end);start.setDate(start.getDate()-6)
+ }else if(period==='month'||period==='quarter'){
+  end.setDate(0);start.setDate(1);start.setMonth(start.getMonth()-(period==='month'?1:3))
+ }else start.setDate(start.getDate()-Number(period)+1)
+ const days=[]
+ for(let d=start;d<=end;d.setDate(d.getDate()+1))days.push(dayResult(localKey(d),now))
+ return days
+}
+function badge(r){
+ return `<span class="verdict ${r.state}">${states[r.state].join(' ')}</span>`
+}
+function reportPage(){
+ const days=reportDays(range),count=s=>days.filter(r=>r.state===s).length
+ const wins=count('win'),losses=count('loss'),scored=wins+losses
+ let best=0,run=0
+ const months={}
+ for(const r of days){
+  run=r.state==='win'?run+1:0
+  best=Math.max(best,run)
+  ;(months[r.k.slice(0,7)]??=[]).push(r)
+ }
+ const {average,min}=rules()
+ const current=days.at(-1)
+ const live=['open','ahead'].includes(current.state)
+ const calendars=Object.values(months).reverse().map(rows=>{
+  const first=date(rows[0].k)
+  return `<section class=month><h2>${first.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h2><div class=weekGrid>
+  ${'Sun Mon Tue Wed Thu Fri Sat'.split(' ').map(n=>'<small>'+n+'</small>').join('')}
+  ${rows.map(({k,state},i)=>`<button class="${state}" ${i?'':'style="grid-column:'+(first.getDay()+1)+'"'} aria-label="${pretty(k)}, ${states[state][0]}" onclick="dayBreakdown('${k}')">${Number(k.slice(-2))}<span>${states[state][1]}</span></button>`).join('')}</div></section>`
+ }).join('')
+ $('main').innerHTML=`<div class="line date"><h1>Reports</h1><select aria-label="Report period" class=range onchange="range=this.value;render()">${['7','week','30','month','90','quarter','180','365'].map(k=>`<option value="${k}" ${range===k?'selected':''}>${windows[k]}</option>`).join('')}</select></div>
+ <article class=scorecard><b>${pretty(days[0].k)} – ${pretty(current.k)}</b>
+ <div class=scoreStats>${[[wins,'Wins'],[losses,'Losses'],[scored?Math.round(100*wins/scored)+'%':'—','Win rate'],[best,'Best streak']].map(([v,s])=>`<div><b>${v}</b><small>${s}</small></div>`).join('')}</div>
+ <p>${scored} completed · ${count('partial')} incomplete · ${count('empty')} without logs</p>
+ ${live?`<button class=todayState onclick="dayBreakdown('${current.k}')">Today ${badge(current)}</button>`:''}</article>
+ <article class=ruleBox><div class=line><h2>How to win</h2><button class=soft onclick="editRules()">Edit rules</button></div>
+ <p>Stay at or below your calories. Average at least ${average}% across water, steps and exercise, with each at ${min}% or more. Each counts up to 100%.</p>
+ <small>Only past days with all four logs count toward win rate. Gaps break a streak. Today stays provisional until midnight.</small></article>
+ <article class=reportBody><div class=legend>${['win','loss','partial','empty'].map(state=>badge({state})).join('')}</div><p>Tap a day to see how it scored.</p><div class=calendars>${calendars}</div></article>`
+}
+function dayBreakdown(k){
+ const r=dayResult(k)
+ show(pretty(k),`<div>${badge(r)}</div><p>${r.reason}</p>
+ ${Object.keys(r.labels).map(x=>{
+ const n=r.values[x],target=r.g[x],missing=r.missing.includes(x)
+ const unit={Food:'kcal',Water:'fl oz',Steps:'steps',Exercise:'min'}[x]
+ const ratio=100*n/target
+ const ok=x==='Food'?n<=target:ratio>=rules().min
+ return `<div><div class=line><b>${r.labels[x]}</b><small>${missing?'No log':fmt(n)+' / '+fmt(target)+' '+unit}</small></div><div class=bar style="--tint:#efeff6;--ink:${ok?'#168066':'#cf583f'}"><div style="width:${Math.min(100,ratio)}%"></div></div></div>`
+ }).join('')}
+ <p>${r.missing.some(x=>x!=='Food')?'Log water, steps and exercise to see the average.':'Water, steps and exercise average '+fmt(r.score)+'%.'}</p>
+ <button type=button class=primary onclick="modal.close();go('${k}')">Open daily log</button>`,()=>{})
+ form.oninput=null
+}
+function editRules(){
+ const {average,min}=rules()
+ show('Win rules',`<p>Calories must stay at or below your daily goal. The other three goals carry equal weight.</p>
+ <label>Required average (%)<input required type=number min=1 max=100 name=average value="${average}"></label>
+ <label>Minimum for each goal (%)<input required type=number min=1 max=100 name=min value="${min}"></label>
+ <small>Default rules use an 85% average and 60% minimum. Changing these rules rescores every day without changing your logs.</small>${saveButton}`,v=>{
+ if(+v.min>+v.average)return $('#notice').textContent='The minimum cannot exceed the average.'
+ const d=structuredClone(data);d.winRules={average:+v.average,min:+v.min};save(d)
+ })
+ form.oninput=null
+}
+
 function render(){
-$('nav').innerHTML=['Today','History','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i==+historyMode?'on':''}" onclick="${["go(today())","historyMode=true;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
+$('nav').innerHTML=['Today','History','Reports','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i===Number(historyMode)?'on':''}" onclick="${["go(today())","historyMode=true;render()", "historyMode=2;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
+if(historyMode===2)return reportPage()
 if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay)])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
-let a=data.days[day]||[],g=data.goals,cal=total('Food',a)
+let a=data.days[day]||[],g=goalsFor(day),cal=total('Food',a)
 function block(k,i){
 let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
 return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
 ${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?portionText(e):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
-<div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button> <button class=calcLink onclick="calculator()">Calculate goal</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
+<button class=dayScore onclick="dayBreakdown('${day}')">${badge(dayResult(day))}<span>Daily score</span></button><div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button> <button class=calcLink onclick="calculator()">Calculate goal</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function favoriteId(e){
  return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.byWeight?["g",e.gramsPerServing]:e.amount])
 }
@@ -243,13 +348,13 @@ function plannerResults(p){
  ${options.some(x=>x.target<minimum)?'<small>Targets below '+fmt(minimum)+' kcal/day are hidden. Ask a clinician about individual needs.</small>':''}
  ${rows?'<button class=primary id=applyPlan>Apply daily goal</button>':''}
  <button type=button id=revisePlan class=soft>Edit inputs</button>
- <small>Mifflin–St Jeor estimate. Applying a goal replaces the current '+fmt(data.goals.Food)+' kcal goal across all days. Food entries stay unchanged.</small>`,v=>{
+ <small>Mifflin–St Jeor estimate. Applying a goal replaces the current '+fmt(data.goals.Food)+' kcal goal starting today. Food entries stay unchanged.</small>`,v=>{
  const choice=options.find(x=>x.allowed&&x.cut===Number(v.cut))
  if(!choice)return
  const d=structuredClone(data)
  d.calculator=p
  d.goals.Food=choice.target
- save(d)
+ saveGoals(d)
  })
  $('#revisePlan').onclick=()=>calculator(p)
  form.oninput=()=>{
@@ -259,11 +364,13 @@ function plannerResults(p){
  form.oninput()
 }
 
-function settings(){show('Daily goals',`<p>Goals apply to all days. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Daily goals',`<p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
 if([...Object.values(d.days).flat(),...(d.favorites||[])].some(e=>e.byWeight&&(!valid(e.gramsPerServing)||e.gramsPerServing<=0)))throw Error()
+if(d.winRules&&(![d.winRules.average,d.winRules.min].every(x=>Number.isInteger(x)&&x>=1&&x<=100)||d.winRules.min>d.winRules.average))throw Error()
+if(d.goalHistory&&!Object.entries(d.goalHistory).every(([k,g])=>/^\d{4}-\d\d-\d\d$/.test(k)&&['Food',...types].every(x=>valid(g[x])&&g[x]>0)))throw Error()
 if(d.calculator&&!estimate(d.calculator))throw Error()
 d.favorites??=data.favorites||[]
 if(!Array.isArray(d.favorites)||!d.favorites.every(e=>meals.includes(e.kind)&&typeof e.name==='string'&&e.name.trim()&&typeof e.unit==='string'&&e.unit.trim()&&valid(e.cal)&&valid(e.amount)&&e.amount>0))throw Error()
