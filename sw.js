@@ -1,5 +1,16 @@
-const CACHE='win-the-day-v1';
-const ASSETS=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS))));
-self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
-self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request))));
+const cacheName='win-the-day-v2'
+const assets=['./','./index.html','./app.js','./hills.svg','./icon.svg','./manifest.webmanifest','./icon-192.png','./icon-512.png']
+self.addEventListener('install',event=>event.waitUntil((async()=>{
+ const c=await caches.open(cacheName)
+ await c.addAll(assets.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))
+ await self.skipWaiting()
+})()))
+self.addEventListener('activate',event=>event.waitUntil((async()=>{
+ await caches.delete('win-the-day-v1')
+ await self.clients.claim()
+})()))
+self.addEventListener('fetch',event=>{
+ const req=event.request
+ if(req.method!=='GET'||!req.url.startsWith(self.registration.scope))return
+ event.respondWith(fetch(req,{cache:'no-cache'}).catch(async()=> (await caches.open(cacheName)).match(req,{ignoreSearch:true}).then(r=>r||Response.error())))
+})

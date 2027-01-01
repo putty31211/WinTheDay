@@ -1,0 +1,168 @@
+const $=s=>document.querySelector(s),modal=$('dialog'),form=$('form'),key='winTheDayFresh1:'+new URL('.',location.href).pathname,esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2})
+const icons={Today:'M3 10L12 3L21 10V21H15V14H9V21H3Z',History:'M3 12a9 9 0 1 0 3-6L3 9m0-6v6h6m3-2v6l4 2',Settings:'M3 6h4m4 0h10M3 18h10m4 0h4M9 4a2 2 0 1 0 .01 0M15 16a2 2 0 1 0 .01 0',plus:'M12 5v14M5 12h14',left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',date:'M4 5h16v16H4zM8 3v4m8-4v4M4 10h16',Food:'M12 22C-2 20 10 10 10 3q6 3 5 10l3-4q7 11-6 13Z',Water:'M12 2C9 7 4 12 5 16a7 7 0 0 0 14 0C20 12 15 7 12 2ZM9 15q0 2 2 3',Exercise:'M3 10l4-4 11 11-4 4zM2 13l4 4m4-15 4 4m-2-2 2-2 8 8-2 2M8 16l8-8',Steps:'M4 13Q1 1 7 2q5 1 2 11ZM5 16h4v2q-2 3-4 0ZM15 16q-3-10 2-10 6 0 3 10ZM15 19h4q0 5-4 2Z',Breakfast:'M2 18h20M5 15a7 7 0 0 1 14 0M12 3v2M3 6l2 2m16-2-2 2M6 21h12',Lunch:'M12 7a5 5 0 1 0 .01 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',Dinner:'M21 14A9 9 0 0 1 10 3 9 9 0 1 0 21 14ZM17 3v6m-3-3h6',Snacks:'M12 9C0 2 2 24 12 20 22 24 24 2 12 9Zm0 0q-1-6 5-7-1 5-5 5'}
+icons.Exercise='M4 8l-2 2 12 12 2-2M8 4l2-2 12 12-2 2M7 15l8-8m-6 10 8-8M2 15l7 7M15 2l7 7'
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+icons[k]+'"/></svg>'
+const today=()=>{let d=new Date();return new Date(+d-d.getTimezoneOffset()*60000).toISOString().slice(0,10)},date=k=>new Date(k+'T12:00:00'),pretty=k=>date(k).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',...(k.slice(0,4)!=today().slice(0,4)?{year:'numeric'}:{})})
+let data=JSON.parse(localStorage.getItem(key)||'null')||{goals:{Food:2000,Water:64,Exercise:30,Steps:10000},days:{}},day=today(),historyMode=false,last=today()
+const meals=['Breakfast','Lunch','Dinner','Snacks'],types=['Water','Exercise','Steps'],units=['fl oz','min','steps'],colors=['#1967ba #e3f2ff','#107b61 #dcf7ed','#c24d36 #ffebe6','#b86611 #fff0d7','#a66c00 #fff6cf','#6248ca #eeeaff','#ae426f #ffe6f0']
+function save(d){try{localStorage.setItem(key,JSON.stringify(d))}catch{alert('Could not save. Check available storage.');return}data=d;modal.close();render()}
+function go(k){day=k;historyMode=false;render();scrollTo(0,0)}
+function shift(n){let d=date(day);d.setDate(d.getDate()+n);go(d.toLocaleDateString('sv-SE'))}
+function total(k,list){return list.reduce((a,e)=>a+(e.kind==k?e.amount:k=='Food'&&meals.includes(e.kind)?e.cal*e.amount:0),0)}
+function render(){
+$('nav').innerHTML=['Today','History','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i==+historyMode?'on':''}" onclick="${["go(today())","historyMode=true;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
+if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ (Object.keys(data.days).sort().reverse().map(k=>{let a=data.days[k];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
+let a=data.days[day]||[],g=data.goals,cal=total('Food',a)
+function block(k,i){
+let n=total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
+return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="edit('${k}')"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="edit('${k}')">${icon('plus')}</button></div>
+${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?fmt(e.amount)+' × '+esc(e.unit):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
+$('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
+<div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
+function put(e,i=-1){let d=structuredClone(data),a=d.days[day]??=[];if(!e)a.splice(i,1);else if(i<0)a.push(e);else a[i]=e;if(!a.length)delete d.days[day];save(d)}
+function defaultMeal(){let h=new Date().getHours();return meals[h<11?0:h<15?1:h<20?2:3]}
+function show(title,html,fn){$('#title').textContent=title;$('#notice').textContent='';form.innerHTML=html;form.onsubmit=e=>{e.preventDefault();fn(Object.fromEntries(new FormData(form)))};modal.showModal();modal.scrollTop=0}
+const field=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type=${type} name="${name}" value="${esc(value)}" ${type=='number'?'inputmode=decimal min=0 max=1000000 step=0.01':'maxlength=150'} ${attrs}></label>`
+const num=(n,l,v)=>field(n,l,v,'number','required'),saveButton='<button class=primary>Save</button>'
+let choices=[]
+function edit(k,i=-1){
+let e=data.days[day]?.[i]||{},food=meals.includes(k),index=types.indexOf(k)
+show((i<0?'Add ':'Edit ')+(food?'food':k.toLowerCase()),(food?`
+<div class=pair><input type=search aria-label="Search USDA" placeholder="Search USDA foods" id=q maxlength=80><button type=button class=soft style="flex:none" onclick="lookup()">Search</button></div><div id=foodStatus></div><div id=results></div>
+<label>Meal<select name=kind>${meals.map(m=>'<option '+(m==k?'selected':'')+'>'+m+'</option>').join('')}</select></label>
+${field('name','Food name',e.name)}<div class=pair>${field('unit','Serving size',e.unit||'1 serving')}${num('cal','kcal per serving',e.cal)}</div>
+${num('amount','Number of servings',e.amount??1)}<p id=sub></p>`:
+(k=='Exercise'?field('name','Activity',e.name)+field('burn','Calories burned (optional)',e.burn,'number',''):'')+num('amount',k=='Steps'?'Steps to add':k=='Water'?'Water (fl oz)':'Duration (minutes)',e.amount))+saveButton+(i>=0?'<button type=button class=danger id=del>Delete entry</button>':''),v=>{
+if(+v.amount<=0||k=='Steps'&&!Number.isInteger(+v.amount)||v.name!==undefined&&!v.name.trim()||food&&!v.unit.trim())return $('#notice').textContent='Check the name and enter a positive amount. Use whole steps.'
+put({kind:v.kind||k,amount:+v.amount,...(food?{name:v.name.trim(),unit:v.unit.trim(),cal:+v.cal}:k=='Exercise'?{name:v.name.trim(),burn:+v.burn}:{})},i)})
+if(i>=0)$('#del').onclick=()=>{if(confirm('Delete this entry?'))put(null,i)}
+if(food){connection($('#foodStatus'));$('#q').onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();lookup()}}
+form.oninput=()=>$('#sub').textContent=fmt(+form.elements.cal.value*+form.elements.amount.value)+' kcal total'
+form.oninput()
+let recent=Object.keys(data.days).sort().reverse().flatMap(d=>data.days[d].slice().reverse()).filter(x=>meals.includes(x.kind))
+results(recent.filter((x,j)=>recent.findIndex(y=>y.name==x.name)==j).slice(0,5),'Recent foods','Enter a food below or search FoodData Central.')}
+else form.oninput=null}
+function results(list,title,msg){choices=list;$('#results').innerHTML=list.length?'<small>'+title+'</small>'+list.map((x,i)=>`<button type=button class=entry onclick="choose(${i})">${esc(x.name)}<span>${fmt(x.cal)} kcal / ${esc(x.unit)}</span></button>`).join(''):'<p>'+msg+'</p>'}
+function choose(i){let e=choices[i];for(let n of ['name','cal','unit','amount'])form.elements[n].value=e[n];$('#results').innerHTML='';form.oninput()}
+async function lookup(){
+let box=$('#results'),q=$('#q').value.trim();if(!q)return
+box.textContent='Searching USDA…';let id=box.req=Date.now()
+try{let r=await usda('search',{q})
+if(!r.ok){if(box.req==id){box.textContent=r.message;if([403,428].includes(r.status))box.append(connectButton())}return}
+let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g'}]:[]})
+if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · For 50 g, use 0.5 servings.','No matches with calories. Try another name or enter manually.')}
+catch{if(box.req==id)box.textContent='USDA search unavailable. Enter the label details below or try again later.'}}
+function settings(){show('Daily goals',`<p>These starting values are editable examples. Changes apply to all days. Exercise stays separate from calories eaten.</p>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Logs are stored only in this browser or installed app. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
+function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
+if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
+if(confirm('Replace all current entries and goals with this backup?'))save(d)
+}catch{$('#notice').textContent='Invalid Win the Day backup.'}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!modal.open&&today()!=last){if(day==last)day=today();last=today();render()}})
+const vault='winTheDay.usda.v1:'+new URL('.',location.href).pathname
+let activeKey=''
+const utf8=new TextEncoder()
+async function derive(password,salt){
+ const base=await crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveKey'])
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+}
+async function seal(value,password){
+ const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12))
+ const key=await derive(password,salt)
+ const bytes=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,utf8.encode(value))
+ return JSON.stringify({salt:[...salt],iv:[...iv],data:[...new Uint8Array(bytes)]})
+}
+async function unseal(saved,password){
+ const {salt,iv,data}=JSON.parse(saved)
+ const key=await derive(password,new Uint8Array(salt))
+ return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(iv)},key,new Uint8Array(data)))
+}
+async function usda(action,fields={}){
+ let fail=(message,status=400)=>({ok:false,status,message})
+ try{
+ if(action==='status')return {ok:true,body:{connected:!!activeKey}}
+ if(action==='forget'){activeKey='';localStorage.removeItem(vault);return {ok:true}}
+ const connecting=action==='connect'
+ let token=connecting?fields.key:activeKey
+ if(action==='unlock'){
+  try{activeKey=await unseal(localStorage.getItem(vault),fields.password);return {ok:true}}
+  catch{return fail('Unable to unlock. Check your passphrase or replace the saved key.')}
+ }
+ if(!token)return fail('Connect or unlock USDA to search.',428)
+ if(!/^[a-zA-Z0-9]{40}$/.test(token))return fail('Enter your full 40-character USDA API key.')
+ const url=new URL('https://api.nal.usda.gov/fdc/v1/foods/search')
+ url.searchParams.set('query',connecting?'apple':fields.q)
+ url.searchParams.set('pageSize',connecting?'1':'25')
+ const response=await fetch(url,{headers:{'X-Api-Key':token},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(14000)})
+ if([401,403].includes(response.status))return fail('USDA rejected this key. Check the key and try again.',403)
+ if(response.status===429)return fail('USDA search limit reached. Try again later.',429)
+ if(!response.ok)throw Error()
+ const body=await response.json()
+ if(!Array.isArray(body.foods)||(connecting&&!body.foods.length))throw Error()
+ if(connecting){
+  if(fields.password){
+   try{
+    const sealed=await seal(token,fields.password)
+    localStorage.setItem(vault,sealed)
+    if(await unseal(localStorage.getItem(vault),fields.password)!==token)throw Error()
+   }catch{return fail('USDA accepted your key, but saving failed. Leave the passphrase blank for session use.')}
+  }else localStorage.removeItem(vault)
+  activeKey=token
+ }
+ return {ok:true,body}
+ }catch{return fail('Unable to reach USDA. Check your internet connection and try again.')}
+}
+function connectButton(label=localStorage.getItem(vault)?'Unlock USDA key':'Connect USDA key'){
+ const b=document.createElement('button')
+ b.type='button';b.className='soft';b.textContent=label;b.onclick=()=>setupKey();return b
+}
+async function connection(el){
+ el.textContent='Checking USDA connection…'
+ let r=await usda('status')
+ if(!r.ok){el.textContent=r.message;return}
+ el.replaceChildren()
+ if(!r.body.connected){el.append(connectButton());return}
+ if(el.id==='foodStatus'){el.hidden=true;return}
+ el.innerHTML='<p>Connected on this device</p>'
+ el.append(connectButton('Manage USDA key'))
+}
+function setupKey(replace=false){
+ const saved=!!localStorage.getItem(vault),unlock=saved&&!replace&&!activeKey
+ const d=document.createElement('dialog')
+ d.innerHTML=`<div class=line><h2>USDA food search</h2><button aria-label="Close" class=soft>✕</button></div>
+ <form autocomplete=off>
+ ${unlock?'<p>Unlock your saved key for this session.</p>':`<p><a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer">Get a free USDA API key</a> or paste yours below. It goes directly to USDA.</p>
+ <label>Personal API key<input name=token type=password required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="40-character key"></label>
+ <p>Set a passphrase to encrypt the key on this device. Enter the passphrase again after reopening the app. Leave it blank to use the key only until reload and clear any previously saved key. Backups exclude keys.</p>`}
+ <label>App passphrase${unlock?'':' (optional)'}<input name=pass type=password minlength=8 ${unlock?'required':''} autocomplete=off placeholder="At least 8 characters"></label>
+ <button class=primary>${unlock?'Unlock':'Verify and connect'}</button>
+ ${unlock?'<button type=button class=soft id=replace>Replace saved key</button>':''}
+ ${saved||activeKey?'<button type=button class=danger>Forget key on this device</button>':''}
+ <p role=status></p></form>`
+ document.body.append(d)
+ const f=d.querySelector('form'),note=f.querySelector('[role=status]')
+ d.querySelector('button').onclick=()=>d.close()
+ d.onclose=()=>{f.reset();d.remove()}
+ if(unlock)d.querySelector('#replace').onclick=()=>{d.close();setupKey(true)}
+ async function update(action){
+ note.textContent=action==='connect'?'Checking with USDA…':'Updating…'
+ for(const b of d.querySelectorAll('button'))b.disabled=true
+ const r=await usda(action,{key:f.elements.token?.value.trim(),password:f.elements.pass.value})
+ for(const b of d.querySelectorAll('button'))b.disabled=false
+ if(!r.ok){note.textContent=r.message;return}
+ f.reset();f.replaceChildren(note)
+ note.textContent=action==='forget'?'Device key removed.':unlock?'Food search unlocked.':localStorage.getItem(vault)?'USDA verified your key. Encrypted key saved.':'USDA verified your key for this session.'
+ d.querySelector('button').textContent='Done'
+ const el=$('#foodStatus')||$('#connection')
+ if(el){el.hidden=false;connection(el)}
+ if($('#results')&&$('#q').value.trim()&&activeKey)lookup()
+ }
+ f.onsubmit=e=>{e.preventDefault();update(unlock?'unlock':'connect')}
+ const remove=f.querySelector('.danger')
+ if(remove)remove.onclick=()=>update('forget')
+ d.showModal()
+}
+
+render()
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
