@@ -64,6 +64,14 @@ form #basisLabel[hidden]{display:none}
  .weekGrid{gap:4px}
  .reportBody{padding:15px 11px}
 }
+
+#weekdayBox[hidden]{display:none}
+.medCard{background:#eee8ff;border:1px solid #d6c9fc;color:#4b309d;display:flex;align-items:center;gap:10px;border-radius:18px;margin-bottom:20px;padding:13px 16px}
+.medCard.taken{background:#e0f7ec;border-color:#b1e4ce;color:#105e45}
+.medCard small{color:inherit;margin:0 0 4px;font-weight:500}
+.medCard b{font-size:17px;overflow-wrap:anywhere}
+.medCard label{display:flex;gap:8px;align-items:center;justify-content:center;background:white;border-radius:13px;min-height:46px;padding:8px 12px;font-size:14px;font-weight:650;cursor:pointer}
+.medCard input{width:22px;height:22px;min-height:22px;accent-color:#157858;margin:0;padding:0}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer>Manual logs saved on this device · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>

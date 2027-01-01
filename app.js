@@ -113,17 +113,93 @@ function editRules(){
  form.oninput=null
 }
 
+const reminderKey=key+':glp1'
+const weekdays=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']
+function readReminder(){
+ return JSON.parse(localStorage.getItem(reminderKey)||'null')||{schedule:null,done:{}}
+}
+let reminder=readReminder()
+function storeReminder(next){
+ try{localStorage.setItem(reminderKey,JSON.stringify(next))}
+ catch{alert('Could not save the reminder. Check available storage.');render();return}
+ reminder=next
+ modal.close()
+ render()
+}
+function reminderSummary(){
+ const s=reminder.schedule
+ return !s?'Off':s.frequency==='daily'?'Daily':'Every '+weekdays[s.weekday]
+}
+function reminderSettings(){
+ const s=reminder.schedule
+ show('GLP-1 reminder',`
+ <p>Show a check-off reminder at the top of Today. Use your prescribed schedule.</p>
+ <label>Medication name<input name=medication type=text required maxlength=80 autocomplete=off placeholder="Enter medication name" value="${esc(s?.name||'')}"></label>
+ <label>Frequency<select name=frequency required>
+ <option value="">Choose frequency</option>
+ <option value=daily ${s?.frequency==='daily'?'selected':''}>Daily</option>
+ <option value=weekly ${s?.frequency==='weekly'?'selected':''}>Weekly</option>
+ </select></label>
+ <label id=weekdayBox>Day of the week<select name=weekday required><option value="">Choose a day</option>
+ ${weekdays.map((n,i)=>`<option value="${i}" ${s?.weekday===i?'selected':''}>${n}</option>`).join('')}</select></label>
+ <button class=primary>Save reminder</button>
+ ${s?'<button class=danger type=button id=disableReminder>Turn off reminder</button>':''}
+ <small>In-app only. The schedule and checkmarks stay in this browser or installed app, outside backups and Watch sync. Turning off reminders keeps your completed days.</small>`,v=>{
+ const name=v.medication.trim(),weekly=v.frequency==='weekly'
+ if(!name||!['weekly','daily'].includes(v.frequency)||weekly&&!/^[0-6]$/.test(v.weekday))return $('#notice').textContent='Enter a medication name and choose your schedule.'
+ storeReminder({...readReminder(),schedule:{name,frequency:v.frequency,weekday:weekly?Number(v.weekday):null}})
+ })
+ const toggle=()=>{form.elements.weekday.disabled=$('#weekdayBox').hidden=form.elements.frequency.value!=='weekly'}
+ form.oninput=toggle
+ form.elements.frequency.onchange=toggle
+ toggle()
+ if(s)$('#disableReminder').onclick=()=>storeReminder({...readReminder(),schedule:null})
+}
+function scheduled(k,s){
+ return !!s&&(s.frequency==='daily'||s.weekday===date(k).getDay())
+}
+function reminderCard(k){
+ const s=reminder.schedule,done=reminder.done[k],current=k===today()
+ if(!done&&(!current||!scheduled(k,s)))return ''
+ const time=done?new Date(done.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):''
+ return `<section class="medCard ${done?'taken':''}" aria-label="GLP-1 reminder">
+ <div class=fill><small>GLP-1 · ${done?'Checked off at '+time:reminderSummary()}</small><b>${esc(done?.name??s.name)}</b></div>
+ ${current?`<label><input type=checkbox ${done?'checked':''} onchange="markTaken('${k}',this.checked)">${done?'Taken':'Mark taken'}</label>`:'<b>✓ Taken</b>'}
+ </section>`
+}
+function markTaken(k,checked){
+ const next=readReminder()
+ if(k!==today()||JSON.stringify(next)!==JSON.stringify(reminder)){
+  reminder=next;go(today());return
+ }
+ if(checked){
+  if(!scheduled(k,next.schedule)||next.done[k]){render();return}
+  next.done[k]={name:next.schedule.name,at:new Date().toISOString()}
+ }else{
+  if(!confirm('Undo this checkmark for today?')){render();return}
+  delete next.done[k]
+ }
+ storeReminder(next)
+}
+function checkLocalDay(){
+ if(document.hidden||modal.open)return
+ const now=today(),next=readReminder()
+ if(now===last&&JSON.stringify(next)===JSON.stringify(reminder))return
+ if(day===last)day=now
+ last=now;reminder=next;render()
+}
+
 function render(){
 $('nav').innerHTML=['Today','History','Reports','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i===Number(historyMode)?'on':''}" onclick="${["go(today())","historyMode=true;render()", "historyMode=2;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
 if(historyMode===2)return reportPage()
-if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay)])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
+if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay),...Object.keys(reminder.done)])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}${reminder.done[k]?'<small>✓ GLP-1 taken</small>':''}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
 let a=data.days[day]||[],g=goalsFor(day),cal=total('Food',a)
 function block(k,i){
 let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
 return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
 ${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?portionText(e):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
-<button class=dayScore onclick="dayBreakdown('${day}')">${badge(dayResult(day))}<span>Daily score</span></button><div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
+${reminderCard(day)}<button class=dayScore onclick="dayBreakdown('${day}')">${badge(dayResult(day))}<span>Daily score</span></button><div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function favoriteId(e){
  return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.byWeight?["g",e.gramsPerServing]:e.amount])
 }
@@ -364,7 +440,7 @@ function plannerResults(p){
  form.oninput()
 }
 
-function settings(){show('Daily goals',`<p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Settings',`<button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
@@ -376,7 +452,12 @@ d.favorites??=data.favorites||[]
 if(!Array.isArray(d.favorites)||!d.favorites.every(e=>meals.includes(e.kind)&&typeof e.name==='string'&&e.name.trim()&&typeof e.unit==='string'&&e.unit.trim()&&valid(e.cal)&&valid(e.amount)&&e.amount>0))throw Error()
 if(confirm('Replace current entries, favorites and goals with this backup?'))save(d)
 }catch{$('#notice').textContent='Invalid Win the Day backup.'}}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!modal.open&&today()!=last){if(day==last)day=today();last=today();render()}})
+document.addEventListener('visibilitychange',checkLocalDay)
+setInterval(checkLocalDay,30000)
+if(typeof window!=='undefined'){
+ window.addEventListener('storage',e=>{if(e.key===reminderKey)checkLocalDay()})
+ modal.addEventListener('close',checkLocalDay)
+}
 const vault='winTheDay.usda.v1:'+new URL('.',location.href).pathname
 let activeKey=''
 const utf8=new TextEncoder()

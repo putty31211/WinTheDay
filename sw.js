@@ -1,4 +1,4 @@
-const cacheName='win-the-day-v8'
+const cacheName='win-the-day-v9'
 const assets=['./','./index.html','./app.js','./hills.svg','./icon.svg','./manifest.webmanifest','./icon-192.png','./icon-512.png']
 self.addEventListener('install',event=>event.waitUntil((async()=>{
  const c=await caches.open(cacheName)
@@ -6,7 +6,7 @@ self.addEventListener('install',event=>event.waitUntil((async()=>{
  await self.skipWaiting()
 })()))
 self.addEventListener('activate',event=>event.waitUntil((async()=>{
- await caches.delete('win-the-day-v7')
+ await caches.delete('win-the-day-v8')
  await self.clients.claim()
 })()))
 self.addEventListener('fetch',event=>{
