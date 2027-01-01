@@ -16,29 +16,44 @@ let a=data.days[day]||[],g=data.goals,cal=total('Food',a)
 function block(k,i){
 let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
 return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
-${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?fmt(e.amount)+' × '+esc(e.unit):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
+${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?portionText(e):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
 <div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button> <button class=calcLink onclick="calculator()">Calculate goal</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${favoritesBar()}${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function favoriteId(e){
- return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.amount])
+ return JSON.stringify([e.kind,e.name.trim().toLowerCase(),e.unit.trim().toLowerCase(),e.cal,e.byWeight?["g",e.gramsPerServing]:e.amount])
 }
 function saveFavorite(d,e,idx=-1){
+ if(e.byWeight)e={...e,amount:1}
  const list=d.favorites??=[]
  if(idx>=0)list.splice(idx,1)
  const found=list.findIndex(x=>favoriteId(x)===favoriteId(e))
  if(found>=0)list.splice(found,1)
  list.unshift({...e})
 }
+function weightRate(e){return fmt(e.cal)+' kcal / '+fmt(e.gramsPerServing)+' g'}
+function logWeight(e){
+ show('Weigh food',`<div class=fill><b>${esc(e.name)}</b><small>${e.kind} · ${pretty(day)} · ${weightRate(e)}</small></div>
+ <label>Weight eaten (g)<input type=number name=grams inputmode=decimal autofocus required min=0.001 max=1000000 step=any placeholder="Enter grams"></label>
+ <p id=sub aria-live=polite></p><button class=primary>Log food</button>`,v=>{
+ const amount=+v.grams/e.gramsPerServing
+ if(!(amount>0&&amount<=1000000))return $('#notice').textContent='Check the weight.'
+ put({...e,amount})
+ })
+ form.oninput=()=>$('#sub').textContent=form.elements.grams.value?fmt(+form.elements.grams.value/e.gramsPerServing*e.cal)+' kcal total':''
+ form.elements.grams.focus()
+}
 function favoriteDetails(e){
- return esc(e.name)+'<small>'+fmt(e.amount)+' × '+esc(e.unit)+' · '+fmt(e.amount*e.cal)+' kcal</small>'
+ if(e.byWeight)return esc(e.name)+'<small>'+weightRate(e)+' · Enter weight</small>' 
+ return esc(e.name)+'<small>'+portionText(e)+' · '+fmt(e.amount*e.cal)+' kcal</small>'
 }
 function favoritesBar(){
  if(!data.favorites?.length)return ''
- return `<div class="line favHead"><b>★ Favorites</b><button class=plain onclick="manageFavorites()">Manage</button></div><div class=favRail>${data.favorites.map((e,i)=>`<button class=favItem onclick="quickFood(${i})"><span>+ ${esc(e.name)}</span><small>${e.kind} · ${fmt(e.cal*e.amount)} kcal</small><small>${fmt(e.amount)} × ${esc(e.unit)}</small></button>`).join('')}</div>`
+ return `<div class="line favHead"><b>★ Favorites</b><button class=plain onclick="manageFavorites()">Manage</button></div><div class=favRail>${data.favorites.map((e,i)=>`<button class=favItem onclick="quickFood(${i})"><span>+ ${esc(e.name)}</span><small>${e.kind} · ${e.byWeight?'Enter grams':fmt(e.cal*e.amount)+' kcal'}</small><small>${e.byWeight?weightRate(e):portionText(e)}</small></button>`).join('')}</div>`
 }
 let feedbackTimeout
 function quickFood(i){
  const entry={...data.favorites[i]},dateKey=day,prior=data
+ if(entry.byWeight)return logWeight(entry)
  put(entry)
  if(data===prior)return
  const toast=$('#foodToast')
@@ -69,6 +84,8 @@ function removeFavorite(i){
 function pickFavorite(i){
  choices=[data.favorites[i]]
  choose(0)
+ form.querySelector('details').open=false
+ form.elements.amount.focus()
 }
 
 function put(e,i=-1,star=false){let d=structuredClone(data);if(star)saveFavorite(d,e);let a=d.days[day]??=[];if(!e)a.splice(i,1);else if(i<0)a.push(e);else a[i]=e;if(!a.length)delete d.days[day];save(d)}
@@ -77,6 +94,62 @@ function show(title,html,fn){$('#foodToast').hidden=true;$('#title').textContent
 const field=(name,label,value='',type='text',attrs='required')=>`<label>${label}<input type=${type} name="${name}" value="${esc(value)}" ${type=='number'?'inputmode=decimal min=0 max=1000000 step=0.01':'maxlength=150'} ${attrs}></label>`
 const num=(n,l,v)=>field(n,l,v,'number','required'),saveButton='<button class=primary>Save</button>'
 let choices=[]
+function servingGrams(label){
+ const match=String(label||'').trim().match(/^(\d+(?:\.\d+)?|\.\d+)\s*(?:g|grams?)$/i)
+ return match&&+match[1]>0?+match[1]:0
+}
+function portionText(e){
+ return e.byWeight&&Number.isFinite(e.gramsPerServing)?fmt(e.amount*e.gramsPerServing)+' g':fmt(e.amount)+' × '+esc(e.unit)
+}
+function portionFields(managing){
+ return `<div class=portionMode role=group aria-label="Log by">
+ <button type=button id=byCount onclick="switchPortion(false)">Servings</button>
+ <button type=button id=byMass onclick="switchPortion(true)">Grams</button></div>
+ <input type=hidden name=measure value=servings data-managing="${managing}">
+ <label id=basisLabel hidden>Grams per serving<input name=basis inputmode=decimal type=number min=0.001 step=any max=1000000 required disabled placeholder="Weight of one serving"></label>
+ <label><span id=amountLabel>Number of servings</span><input type=number inputmode=decimal min=0 max=1000000 step=any required name=amount value=1></label>
+ <p id=sub aria-live=polite></p>`
+}
+function initPortion(e){
+ const f=form.elements
+ f.basis.value=e.gramsPerServing||''
+ f.measure.value=e.byWeight?'grams':'servings'
+ f.amount.value=e.byWeight?Number((e.amount*e.gramsPerServing).toPrecision(13)):e.amount??1
+ updatePortion()
+}
+function switchPortion(weight){
+ const f=form.elements
+ if(weight===(f.measure.value==='grams'))return
+ const basis=servingGrams(f.unit.value)||+f.basis.value
+ f.amount.value=basis>0&&f.amount.value!==''?Number((weight?+f.amount.value*basis:+f.amount.value/basis).toPrecision(13)):''
+ f.measure.value=weight?'grams':'servings'
+ updatePortion()
+ const target=weight&&!basis?f.basis:f.amount
+ if(!target.disabled){target.focus();target.select()}
+}
+function updatePortion(ev){
+ const f=form.elements,weight=f.measure.value==='grams',known=servingGrams(f.unit.value)
+ if(ev?.target===f.unit)f.basis.value=''
+ const basis=known||+f.basis.value
+ f.basis.disabled=$('#basisLabel').hidden=!weight||!!known
+ $('#byCount').setAttribute('aria-pressed',String(!weight))
+ $('#byMass').setAttribute('aria-pressed',String(weight))
+ $('#amountLabel').textContent=weight?'Weight eaten (g)':'Number of servings'
+ const amount=+f.amount.value/(weight?basis:1)
+ const managing=f.measure.dataset.managing==='true'
+ f.amount.disabled=f.amount.parentElement.hidden=weight&&managing
+ if(weight&&managing){$('#sub').textContent='You’ll enter the weight each time you log this favorite.';return}
+ $('#sub').textContent=weight&&!(basis>0)?'Enter the weight of one serving to calculate calories.':
+ (weight?fmt(+f.amount.value)+' g · '+fmt(amount)+' servings · ':'')+fmt(+f.cal.value*amount)+' kcal total'+(weight?' · Favorites ask for grams each time.':'')
+}
+function portionValue(v){
+ const weight=v.measure==='grams',basis=servingGrams(v.unit)||+v.basis
+ if(weight&&!(basis>0))return null
+ const amount=+v.amount/(weight?basis:1)
+ if(!Number.isFinite(amount)||amount<=0||amount>1000000)return null
+ return weight?{amount,byWeight:true,gramsPerServing:basis}:{amount}
+}
+
 function edit(k,i=-1,fav=-1){
 let e=data.favorites?.[fav]||data.days[day]?.[i]||{},food=meals.includes(k),index=types.indexOf(k)
 show(fav>=0?'Edit favorite':(i<0?'Add ':'Edit ')+(food?'food':k.toLowerCase()),(food?`
@@ -84,28 +157,31 @@ ${fav<0&&data.favorites?.length?`<details><summary>★ Choose a favorite</summar
 <div class=pair><input type=search aria-label="Search USDA" placeholder="Search USDA foods" id=q maxlength=80><button type=button class=soft style="flex:none" onclick="lookup()">Search</button></div><div id=foodStatus></div><div id=results></div>
 <label>Meal<select name=kind>${meals.map(m=>'<option '+(m==k?'selected':'')+'>'+m+'</option>').join('')}</select></label>
 ${field('name','Food name',e.name)}<div class=pair>${field('unit','Serving size',e.unit||'1 serving')}${num('cal','kcal per serving',e.cal)}</div>
-${num('amount','Number of servings',e.amount??1)}<p id=sub></p>${fav<0?'<label class=starBox><input type=checkbox name=star> ★ Save as favorite</label>':''}`:
+${portionFields(fav>=0)}${fav<0?'<label class=starBox><input type=checkbox name=star> ★ Save as favorite</label>':''}`:
 (k=='Exercise'?field('name','Activity',e.name)+field('burn','Calories burned (optional)',e.burn,'number',''):'')+num('amount',k=='Steps'?'Steps to add':k=='Water'?'Water (fl oz)':'Duration (minutes)',e.amount))+(fav>=0?'<button class=primary>Update favorite</button><button type=button class=danger onclick="removeFavorite('+fav+')">Remove from favorites</button>':saveButton)+(i>=0?'<button type=button class=danger id=del>Delete entry</button>':''),v=>{
+if(fav>=0&&v.measure==='grams')v.amount=servingGrams(v.unit)||+v.basis
 if(+v.amount<=0||k=='Steps'&&!Number.isInteger(+v.amount)||v.name!==undefined&&!v.name.trim()||food&&!v.unit.trim())return $('#notice').textContent='Check the name and enter a positive amount. Use whole steps.'
-const item={kind:v.kind||k,amount:+v.amount,...(food?{name:v.name.trim(),unit:v.unit.trim(),cal:+v.cal}:k=='Exercise'?{name:v.name.trim(),burn:+v.burn}:{})}
+const portion=food?portionValue(v):{amount:+v.amount}
+if(!portion)return $('#notice').textContent='Check your portion and grams per serving.'
+const item={kind:v.kind||k,...portion,...(food?{name:v.name.trim(),unit:v.unit.trim(),cal:+v.cal}:k=='Exercise'?{name:v.name.trim(),burn:+v.burn}:{})}
 if(fav>=0){const d=structuredClone(data);saveFavorite(d,item,fav);save(d)}
 else put(item,i,food&&v.star==='on')})
 if(i>=0)$('#del').onclick=()=>{if(confirm('Delete this entry?'))put(null,i)}
 if(food){connection($('#foodStatus'));$('#q').onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();lookup()}}
-form.oninput=()=>$('#sub').textContent=fmt(+form.elements.cal.value*+form.elements.amount.value)+' kcal total'
-form.oninput()
+form.oninput=updatePortion
+initPortion(e)
 let recent=Object.keys(data.days).sort().reverse().flatMap(d=>data.days[d].slice().reverse()).filter(x=>meals.includes(x.kind))
 results(recent.filter((x,j)=>recent.findIndex(y=>y.name==x.name)==j).slice(0,5),'Recent foods','Enter a food below or search FoodData Central.')}
 else form.oninput=null}
 function results(list,title,msg){choices=list;$('#results').innerHTML=list.length?'<small>'+title+'</small>'+list.map((x,i)=>`<button type=button class=entry onclick="choose(${i})">${esc(x.name)}<span>${fmt(x.cal)} kcal / ${esc(x.unit)}</span></button>`).join(''):'<p>'+msg+'</p>'}
-function choose(i){let e=choices[i];for(let n of ['name','cal','unit','amount'])form.elements[n].value=e[n];$('#results').innerHTML='';form.oninput()}
+function choose(i){let e=choices[i];for(let n of ['name','cal','unit','amount'])form.elements[n].value=e[n];$('#results').innerHTML='';initPortion(e);if(e.byWeight&&!form.elements.amount.disabled){form.elements.amount.value='';updatePortion()}}
 async function lookup(){
 let box=$('#results'),q=$('#q').value.trim();if(!q)return
 box.textContent='Searching USDA…';let id=box.req=Date.now()
 try{let r=await usda('search',{q})
 if(!r.ok){if(box.req==id){box.textContent=r.message;if([403,428].includes(r.status))box.append(connectButton())}return}
-let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g'}]:[]})
-if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · For 50 g, use 0.5 servings.','No matches with calories. Try another name or enter manually.')}
+let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g',byWeight:true,gramsPerServing:100}]:[]})
+if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · Enter grams or servings after choosing a food.','No matches with calories. Try another name or enter manually.')}
 catch{if(box.req==id)box.textContent='USDA search unavailable. Enter the label details below or try again later.'}}
 const activityLevels=[
  [1.2,'Mostly seated, little exercise'],
@@ -187,6 +263,7 @@ function settings(){show('Daily goals',`<p>Goals apply to all days. Exercise sta
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
+if([...Object.values(d.days).flat(),...(d.favorites||[])].some(e=>e.byWeight&&(!valid(e.gramsPerServing)||e.gramsPerServing<=0)))throw Error()
 if(d.calculator&&!estimate(d.calculator))throw Error()
 d.favorites??=data.favorites||[]
 if(!Array.isArray(d.favorites)||!d.favorites.every(e=>meals.includes(e.kind)&&typeof e.name==='string'&&e.name.trim()&&typeof e.unit==='string'&&e.unit.trim()&&valid(e.cal)&&valid(e.amount)&&e.amount>0))throw Error()

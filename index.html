@@ -21,6 +21,12 @@ form .planRow{display:flex;align-items:center;gap:10px;border:1px solid #e4e2f0;
 .planRow input{width:20px;height:20px;min-height:20px;flex:none;accent-color:#6040d5;margin:0}
 .planRow span{flex:1}.planRow small{font-weight:400}.planRow b{font-size:18px}
 @media(max-width:390px){.hero button.primary,.hero button.calcLink{padding:10px;font-size:14px}}
+
+.portionMode{display:flex;background:#efedf9;border-radius:15px;padding:4px;gap:4px}
+.portionMode button{flex:1;background:transparent;color:#524e70}
+.portionMode button[aria-pressed=true]{background:#6040d5;color:white}
+form #basisLabel[hidden]{display:none}
+#sub{color:#5035ac;font-weight:600}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer>Manual logs saved on this device · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>
