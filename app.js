@@ -11,12 +11,12 @@ function shift(n){let d=date(day);d.setDate(d.getDate()+n);go(d.toLocaleDateStri
 function total(k,list){return list.reduce((a,e)=>a+(e.kind==k?e.amount:k=='Food'&&meals.includes(e.kind)?e.cal*e.amount:0),0)}
 function render(){
 $('nav').innerHTML=['Today','History','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i==+historyMode?'on':''}" onclick="${["go(today())","historyMode=true;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
-if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ (Object.keys(data.days).sort().reverse().map(k=>{let a=data.days[k];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
+if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay)])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
 let a=data.days[day]||[],g=data.goals,cal=total('Food',a)
 function block(k,i){
-let n=total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
-return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="edit('${k}')"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="edit('${k}')">${icon('plus')}</button></div>
-${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?fmt(e.amount)+' × '+esc(e.unit):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
+let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
+return `<div style="--ink:${ink};--tint:${tint}"><div class=pair><div class=badge>${icon(k)}</div><button class="plain fill" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}"><div>${k}${meal?'<small>'+fmt(n)+' kcal</small>':''}</div></button><button class=add aria-label="Add ${k}" onclick="${reading?'watchPanel()':'edit(\''+k+'\')'}">${icon('plus')}</button></div>
+${meal?'':`<div class=metric><b>${fmt(n)}</b> <span>/ ${fmt(g[k])} ${units[i]}</span></div><div class=bar><div style="width:${Math.min(100,n/g[k]*100)}%"></div></div>${i==0?'<div class=quick>'+[8,12,16,24].map(v=>'<button onclick="put({kind:\'Water\',amount:'+v+'})">+ '+v+' oz</button>').join('')+'</div>':''}`}${k==='Steps'?`<button type=button class=entry onclick="watchPanel()">Apple Watch · ${reading?'Synced '+new Date(reading.measured_at).toLocaleTimeString():(session?'Manage sync':'Set up sync')}</button>${reading&&total(k,a)?'<small>Manual steps below are excluded.</small>':''}`:''}${a.map((e,j)=>e.kind!=k?'':`<button class=entry onclick="edit('${k}',${j})"><div>${esc(e.name||k)}<small>${meal?fmt(e.amount)+' × '+esc(e.unit):e.burn?fmt(e.burn)+' kcal burned':''}</small></div><span>${fmt(meal?e.cal*e.amount:e.amount)} ${meal?'kcal':units[i]}</span></button>`).join('')}</div>`}
 $('main').innerHTML=`<div class="line date"><h1>${day==today()?'Today':'Daily log'}</h1><div class=picker><button aria-label="Previous day" onclick="shift(-1)">${icon('left')}</button><label>${icon('date')}${pretty(day)}<input type=date aria-label="Select date" max="${today()}" value="${day}" onchange="if(this.value&&this.validity.valid)go(this.value)"></label><button aria-label="Next day" onclick="shift(1)" ${day>=today()?'disabled':''}>${icon('right')}</button></div></div>
 <div class=grid><div class=stack><article class=hero><div class=pair>${icon('Food')} Calories ${cal>g.Food?'over goal':'remaining'}</div><b>${fmt(Math.abs(g.Food-cal))}</b><p>${fmt(cal)} eaten of ${fmt(g.Food)} kcal</p><button class=primary onclick="edit(defaultMeal())">${icon('plus')} Add food</button></article><article class=meals><div class=line><h2>Meals</h2><p>${fmt(cal)} kcal</p></div>${meals.map((k,i)=>'<section class=row style="display:block">'+block(k,i+3)+'</section>').join('')}</article></div><div class=stack>${types.map((k,i)=>'<article class="'+k.toLowerCase()+'">'+block(k,i)+'</article>').join('')}</div></div>`}
 function put(e,i=-1){let d=structuredClone(data),a=d.days[day]??=[];if(!e)a.splice(i,1);else if(i<0)a.push(e);else a[i]=e;if(!a.length)delete d.days[day];save(d)}
@@ -39,7 +39,7 @@ if(i>=0)$('#del').onclick=()=>{if(confirm('Delete this entry?'))put(null,i)}
 if(food){connection($('#foodStatus'));$('#q').onkeydown=ev=>{if(ev.key=='Enter'){ev.preventDefault();lookup()}}
 form.oninput=()=>$('#sub').textContent=fmt(+form.elements.cal.value*+form.elements.amount.value)+' kcal total'
 form.oninput()
-let recent=Object.keys(data.days).sort().reverse().flatMap(d=>data.days[d].slice().reverse()).filter(x=>meals.includes(x.kind))
+let recent=[...new Set([...Object.keys(data.days),...Object.keys(stepsByDay)])].sort().reverse().flatMap(d=>data.days[d].slice().reverse()).filter(x=>meals.includes(x.kind))
 results(recent.filter((x,j)=>recent.findIndex(y=>y.name==x.name)==j).slice(0,5),'Recent foods','Enter a food below or search FoodData Central.')}
 else form.oninput=null}
 function results(list,title,msg){choices=list;$('#results').innerHTML=list.length?'<small>'+title+'</small>'+list.map((x,i)=>`<button type=button class=entry onclick="choose(${i})">${esc(x.name)}<span>${fmt(x.cal)} kcal / ${esc(x.unit)}</span></button>`).join(''):'<p>'+msg+'</p>'}
@@ -52,7 +52,7 @@ if(!r.ok){if(box.req==id){box.textContent=r.message;if([403,428].includes(r.stat
 let list=r.body.foods.flatMap(f=>{let n=f.foodNutrients.find(n=>[1008,2047,2048].includes(n.nutrientId)&&n.unitName.toUpperCase()=='KCAL');return n&&Number.isFinite(n.value)?[{name:(f.description+(f.brandOwner?' · '+f.brandOwner:'')).slice(0,150),cal:n.value,amount:1,unit:'100 g'}]:[]})
 if(box==$('#results')&&box.req==id)results(list,'USDA FoodData Central · For 50 g, use 0.5 servings.','No matches with calories. Try another name or enter manually.')}
 catch{if(box.req==id)box.textContent='USDA search unavailable. Enter the label details below or try again later.'}}
-function settings(){show('Daily goals',`<p>These starting values are editable examples. Changes apply to all days. Exercise stays separate from calories eaten.</p>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Logs are stored only in this browser or installed app. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Daily goals',`<p>These starting values are editable examples. Changes apply to all days. Exercise stays separate from calories eaten.</p>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude synced Watch data. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}save(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
@@ -129,7 +129,7 @@ async function connection(el){
 function setupKey(replace=false){
  const saved=!!localStorage.getItem(vault),unlock=saved&&!replace&&!activeKey
  const d=document.createElement('dialog')
- d.innerHTML=`<div class=line><h2>USDA food search</h2><button aria-label="Close" class=soft>✕</button></div>
+ d.innerHTML=`<div class=line><button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><button aria-label="Close" class=soft>✕</button></div>
  <form autocomplete=off>
  ${unlock?'<p>Unlock your saved key for this session.</p>':`<p><a href="https://fdc.nal.usda.gov/api-key-signup/" target="_blank" rel="noopener noreferrer">Get a free USDA API key</a> or paste yours below. It goes directly to USDA.</p>
  <label>Personal API key<input name=token type=password required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="40-character key"></label>
@@ -163,6 +163,101 @@ function setupKey(replace=false){
  d.showModal()
 }
 
+const endpoint='https://nzsdyymbuptccwpinhay.supabase.co',apiKey='sb_publishable_-XRflCZcYCvYJSwqDYqYGw_ZZQqgfzb',sessionKey='wtd.watch.session'
+let session=JSON.parse(localStorage.getItem(sessionKey)||'null'),stepsByDay={},syncNote='',syncing=false
+async function request(path,body,auth=false){
+ const r=await fetch(endpoint+path,{method:body?'POST':'GET',headers:{apikey:apiKey,'Content-Type':'application/json',...(auth?{Authorization:'Bearer '+session.access_token}:{})},body:body?JSON.stringify(body):undefined,cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(15000)})
+ const j=await r.json().catch(()=>null)
+ if(!r.ok)throw Error(j?.msg||j?.message||'Request failed. Sign in again.')
+ return j
+}
+function setSession(s){
+ if(s){
+ session={access_token:s.access_token,refresh_token:s.refresh_token,until:Date.now()+s.expires_in*1000,email:s.user.email}
+ localStorage.setItem(sessionKey,JSON.stringify(session))
+ }else{session=null;localStorage.removeItem(sessionKey);stepsByDay={};syncNote=''}
+}
+let renewal
+async function ensureSession(){
+ if(!session)throw Error('Sign in first.')
+ if(session.until>Date.now()+60000)return
+ const old=session
+ renewal??=request('/auth/v1/token?grant_type=refresh_token',{refresh_token:session.refresh_token}).then(s=>{if(session===old)setSession(s)}).finally(()=>renewal=null)
+ await renewal
+}
+async function refreshSteps(){
+ if(!session||syncing)return
+ syncing=true
+ try{
+ await ensureSession()
+ const current=session
+ const rows=await request('/rest/v1/wtd_watch_steps?select=local_day,steps,measured_at&order=local_day.desc&limit=1000',null,true)
+ if(current!==session)return
+ stepsByDay=Object.fromEntries(rows.map(r=>[r.local_day,r]))
+ syncNote=rows.length?'Last Watch reading · '+new Date(rows[0].measured_at).toLocaleString():'Waiting for your first Shortcut run.'
+ }catch{syncNote='Could not sync. Check your connection or sign in again.'}
+ finally{syncing=false;render();if($('#syncNote'))$('#syncNote').textContent=syncNote}
+}
+function watchPanel(){
+ modal.addEventListener("close",()=>{const el=$("#secret");if(el)el.replaceChildren()},{once:true})
+ const signed=!!session
+ show('Apple Watch',signed?`<p>Signed in as ${esc(session.email)}</p><p id=syncNote>${esc(syncNote)}</p>
+ <button type=button class=soft id=sync>Refresh steps</button>
+ <p>Only step totals and timestamps sync to Supabase. Watch totals take priority over manual entries for the same day. Days use Eastern time.</p>
+ <button type=button class=primary id=pair>Create Shortcut token</button>
+ <div id=secret></div>
+ <details open><summary>iPhone Shortcut setup</summary>
+ <ol style="line-height:1.55;padding-left:22px">
+ <li>Create a token above. Keep it private. In Shortcuts, create a shortcut named Win the Day.</li>
+ <li>Add Find Health Samples. Set Type to Steps, Start Date to today and Source to your Apple Watch only. Group by Day. Allow read access to steps.</li>
+ <li>Use Get Details of Health Samples to get Value. Use Calculate Statistics to sum those values. Stop if there are no samples.</li>
+ <li>Format Current Date as ISO 8601 with time and time zone.</li>
+ <li>Add Get Contents of URL. Paste this URL and set Method to POST.</li></ol>
+ <label>URL<input readonly onclick="this.select()" value="${endpoint}/rest/v1/rpc/wtd_submit_steps"></label>
+ <label>Header named apikey<input readonly onclick="this.select()" value="${apiKey}"></label>
+ <p>Set Request Body to JSON. Add these three fields using the variable picker for the last two.</p>
+ <ul><li>p_token (Text) — your private token</li><li>p_steps (Number) — Sum</li><li>p_measured_at (Text) — Formatted Date</li></ul>
+ <p>Run it once while unlocked, then refresh steps here. After it works, add a Time of Day automation to run the shortcut daily. Check the reading time after scheduled runs.</p></details>
+ <button type=button class=danger id=revoke>Revoke Shortcut token</button><button type=button id=logout>Sign out on this device</button>`:`
+ <p>Sync step totals from Apple Health through an iPhone Shortcut. Your food, water and workouts stay on this device.</p>
+ <label>Email<input type=email name=email autocomplete=username required></label>
+ <label>Win the Day password<input type=password name=password autocomplete=current-password minlength=8 required></label>
+ <button class=primary>Sign in</button><button class=soft name=create value=yes>Create account</button>
+ <p>Use a separate Win the Day account, never your Apple or Supabase dashboard password. Stay signed in only on a trusted device.</p>`,()=>{})
+ form.oninput=null
+ const note=$('#notice')
+ if(!signed){
+ form.onsubmit=async e=>{
+ e.preventDefault()
+ const create=e.submitter?.name==='create'
+ note.textContent='Please wait…'
+ try{
+ const s=await request(create?'/auth/v1/signup':'/auth/v1/token?grant_type=password',Object.fromEntries(new FormData(form)))
+ if(!s?.access_token){note.textContent='Check your email for confirmation, then return here to sign in.';return}
+ setSession(s);modal.close();watchPanel();refreshSteps()
+ }catch(err){note.textContent=err.message}
+ }
+ return
+ }
+ $('#sync').onclick=refreshSteps
+ $('#logout').onclick=()=>{request('/auth/v1/logout?scope=local',{},true).catch(()=>{});setSession(null);modal.close();render()}
+ async function pair(remove){
+ if(!confirm(remove?'Disable your current Shortcut?':'This replaces any previous Shortcut token. Continue?'))return
+ try{
+ await ensureSession()
+ const token=remove?null:Array.from(crypto.getRandomValues(new Uint8Array(32)),n=>n.toString(16).padStart(2,'0')).join('')
+ await request('/rest/v1/rpc/wtd_pair_watch',{p_token:token},true)
+ $('#secret').innerHTML=remove?'<p>Token revoked.</p>':'<label>Private p_token · copy before closing<input readonly onclick="this.select()" value="'+token+'"></label>'
+ note.textContent=remove?'Shortcut disabled.':''
+ }catch(err){note.textContent=err.message}
+ }
+ $('#pair').onclick=()=>pair(false)
+ $('#revoke').onclick=()=>pair(true)
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSteps()})
+setInterval(()=>{if(!document.hidden)refreshSteps()},300000)
+
 render()
+refreshSteps()
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
