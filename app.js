@@ -67,16 +67,50 @@ function weightValue(entry,unit){
  if(entry.unit===unit)return entry.value
  return entry.unit==='lb'?entry.value*0.45359237:entry.value/0.45359237
 }
-function changeWeight(k,value,unit){
- if(!/^\d{4}-\d\d-\d\d$/.test(k)||k>today()||localKey(date(k))!==k)throw Error('Choose today or a past date.')
- const log=weightLog()
- if(value===null)delete log.days[k]
- else{
-  if(!['kg','lb'].includes(unit)||!Number.isFinite(value)||value<=0||value>9999)throw Error('Enter a positive weight in lb or kg.')
-  log.days[k]={value,unit}
-  log.unit=unit
+async function weightRPC(name,body={}){
+ const account=session?.email
+ await ensureSession()
+ if(!account||session?.email!==account)throw Error()
+ const result=await request('/rest/v1/rpc/wtd_'+name,body,true)
+ if(session?.email!==account||result===null)throw Error()
+ return result
+}
+function weightAccount(){
+ hideWeight()
+ if(!session){watchPanel(true);return}
+ const hasLocal=Object.keys(weightLog().days).length>0
+ show('Win the Day account',`<p>Signed in as ${esc(session.email)}</p>
+ <p>Weigh-ins sync with Supabase. Food, water and workouts stay on this device.</p>
+ ${hasLocal?'<button type=button class=soft id=bringWeights>Import device weigh-ins</button><small>Copies missing dates only. Existing cloud readings and local originals stay unchanged.</small>':''}
+ <button type=button id=accountLogout>Sign out on this device</button>`,()=>{})
+ form.oninput=null
+ $('#accountLogout').onclick=signOut
+ if(hasLocal)$('#bringWeights').onclick=async ev=>{
+  const b=ev.currentTarget
+  if(!confirm('Copy weigh-ins from this device into '+session.email+'? Existing cloud dates will be skipped.'))return
+  b.disabled=true
+  try{
+   const count=await weightRPC('import_weights',{p_rows:weightLog().days})
+   if(b.isConnected)b.textContent=count?'Imported '+count+' readings':'No missing dates'
+  }catch{b.disabled=false;b.textContent='Import failed. Retry'}
  }
- localStorage.setItem(weightKey,JSON.stringify(log))
+}
+function signOut(){
+ hideWeight()
+ request('/auth/v1/logout?scope=local',{},true).catch(()=>{})
+ setSession(null);modal.close();render()
+}
+async function loadWeights(callback){
+ if(!session){weightAccount();return}
+ const d=weightDialog('Weigh-ins','<p>Loading from Supabase…</p>')
+ try{
+  const days=await weightRPC('weight_log')
+  if(privateView!==d)return
+  const latest=Object.keys(days).sort().at(-1)
+  callback({days,unit:days[latest]?.unit||'lb'})
+ }catch{
+  if(privateView===d)d.querySelector('p').innerHTML='Unable to load your readings. Check your connection or sign in again.<br><button class=soft onclick="weightAccount()">Account</button>'
+ }
 }
 function weightPoints(log,period){
  const days=period==='all'?null:reportDays(period)
@@ -118,9 +152,19 @@ function weightDialog(title,html){
 if(typeof window!=='undefined'){
  document.addEventListener('visibilitychange',()=>{if(document.hidden)hideWeight()})
  window.addEventListener('pagehide',hideWeight)
+ window.addEventListener('storage',event=>{
+  if(event.key!==sessionKey)return
+  const fresh=JSON.parse(event.newValue||'null')
+  if(fresh?.email!==session?.email){hideWeight();modal.close();stepsByDay={};syncNote=''}
+  session=fresh
+  render()
+ })
 }
 function weighIn(k,back=''){
- const log=weightLog(),old=log.days[k],unit=old?.unit||log.unit
+ return loadWeights(log=>showReading(log,k,back))
+}
+function showReading(log,k,back){
+ const old=log.days[k],unit=old?.unit||log.unit
  const d=weightDialog('Weigh-in',`<form autocomplete=off>
  <p>${pretty(k)}${old?' · Entry saved':''}</p>
  <div class=pair><label>Weight<input name=reading inputmode=decimal type=password required maxlength=8 autocomplete=off value="${old?.value??''}"></label>
@@ -128,7 +172,7 @@ function weighIn(k,back=''){
  <button type=button class=soft id=revealWeight>Show value</button>
  <button class=primary>${old?'Update':'Save'} weigh-in</button>
  ${old?'<button type=button class=danger id=removeReading>Delete weigh-in</button>':''}
- <small>Optional. Stored in this browser or installed app only. Excluded from backups and daily scores.</small>
+ <small>Optional. Saved to your Win the Day account in Supabase. Excluded from backups and daily scores.</small>
  <p role=alert></p></form>`)
  const f=d.querySelector('form'),input=f.elements.reading,button=d.querySelector('#revealWeight')
  f.elements.unit.value=unit
@@ -140,16 +184,20 @@ function weighIn(k,back=''){
   const n=Number(input.value.replace(',','.'))
   if(n>0)input.value=Number((f.elements.unit.value==='kg'?n*0.45359237:n/0.45359237).toFixed(2))
  }
- function commit(value){
+ async function commit(value){
+  if(f.dataset.busy)return
+  f.dataset.busy='yes'
+  d.querySelector('[role=alert]').textContent='Saving…'
   try{
-   changeWeight(k,value,f.elements.unit.value)
+   await weightRPC('write_weight',{p_day:k,p_amount:value,p_unit:f.elements.unit.value})
+   if(privateView!==d)return
    hideWeight()
    if(back)weightReport(back)
    else{
     const el=$('#scaleFeedback')
     if(el){el.textContent=value===null?'Removed':'Saved ✓';setTimeout(()=>el.textContent='',2400)}
    }
-  }catch(err){d.querySelector('[role=alert]').textContent=err instanceof RangeError?err.message:'Check the weight and available device storage.'}
+  }catch{delete f.dataset.busy;d.querySelector('[role=alert]').textContent='Could not confirm the change. Check your connection and reopen the log.'}
  }
  f.onsubmit=ev=>{
   ev.preventDefault()
@@ -162,14 +210,17 @@ function weighIn(k,back=''){
  input.select()
 }
 function weightReport(period='all'){
- const log=weightLog(),points=weightPoints(log,period),u=log.unit
+ return loadWeights(log=>showTrend(log,period))
+}
+function showTrend(log,period){
+ const points=weightPoints(log,period),u=log.unit
  const start=points[0],end=points.at(-1),delta=end?Math.round((end.v-start.v)*100)/100:0
  const stats=points.length?`<div class=weightStats><div>Latest<b>${fmt(end.v)} ${u}</b></div><div>Change<b>${points.length<2?'—':(delta>0?'+':'')+fmt(delta)+' '+u}</b></div></div>
  ${weightChart(points)}
  <small>Only recorded dates are used. Tap an entry to edit it.</small>
  ${points.slice().reverse().map(p=>`<button class=entry onclick="weighIn('${p.k}','${period}')">${pretty(p.k)}<span>${fmt(p.v)} ${u}</span></button>`).join('')}`:'<p>No weigh-ins in this period. Use the scale icon beside Daily score to log any day.</p>'
- const d=weightDialog('Weight trend',`<div class="line weightTools"><select class=range aria-label="Weight period">${['all','7','week','30','month','90','quarter','180','365'].map(x=>`<option value="${x}" ${period===x?'selected':''}>${windows[x]||'All time'}</option>`).join('')}</select><button class=soft onclick="weighIn(today(),'all')">Weigh in</button></div>${stats}`)
- d.querySelector('select').onchange=ev=>weightReport(ev.target.value)
+ const d=weightDialog('Weight trend',`<div class="line weightTools"><select class=range aria-label="Weight period">${['all','7','week','30','month','90','quarter','180','365'].map(x=>`<option value="${x}" ${period===x?'selected':''}>${windows[x]||'All time'}</option>`).join('')}</select><button class=soft onclick="weighIn(today(),'all')">Weigh in</button></div>${Object.keys(weightLog().days).length?'<button class=soft onclick="weightAccount()">Import device weigh-ins</button>':''}${stats}`)
+ d.querySelector('select').onchange=ev=>showTrend(log,ev.target.value)
 }
 
 function reportPage(){
@@ -555,7 +606,7 @@ function plannerResults(p){
  form.oninput()
 }
 
-function settings(){show('Settings',`<button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Manual logs stay on this device. Backups exclude weigh-ins, Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Settings',`<button class=soft type=button onclick="weightAccount()">Account &amp; sync</button><button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Weigh-ins sync to your account. Other manual logs stay on this device. Backups exclude weigh-ins, Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
@@ -712,12 +763,12 @@ async function refreshSteps(){
  }catch{syncNote='Could not sync. Check your connection or sign in again.'}
  finally{syncing=false;render();if($('#syncNote'))$('#syncNote').textContent=syncNote}
 }
-function watchPanel(){
+function watchPanel(accountOnly=false){
  modal.addEventListener("close",()=>{const el=$("#secret");if(el)el.replaceChildren()},{once:true})
  const signed=!!session
- show('Apple Watch',signed?`<p>Signed in as ${esc(session.email)}</p><p id=syncNote>${esc(syncNote)}</p>
+ show(accountOnly?'Win the Day account':'Apple Watch',signed?`<p>Signed in as ${esc(session.email)}</p><p id=syncNote>${esc(syncNote)}</p>
  <button type=button class=soft id=sync>Refresh steps</button>
- <p>Only step totals and timestamps sync to Supabase. Watch totals take priority over manual entries for the same day. Days use Eastern time.</p>
+ <p>Weigh-ins and synced step totals are stored in Supabase. Watch totals take priority over manual entries for the same day. Days use Eastern time.</p>
  <button type=button class=primary id=pair>Create Shortcut token</button>
  <div id=secret></div>
  <details open><summary>iPhone Shortcut setup</summary>
@@ -733,7 +784,7 @@ function watchPanel(){
  <ul><li>p_token (Text) — your private token</li><li>p_steps (Number) — Sum</li><li>p_measured_at (Text) — Formatted Date</li></ul>
  <p>Run it once while unlocked, then refresh steps here. After it works, add a Time of Day automation to run the shortcut daily. Check the reading time after scheduled runs.</p></details>
  <button type=button class=danger id=revoke>Revoke Shortcut token</button><button type=button id=logout>Sign out on this device</button>`:`
- <p>Sync step totals from Apple Health through an iPhone Shortcut. Your food, water and workouts stay on this device.</p>
+ <p>Sign in to sync weigh-ins across devices. Apple Watch setup is optional. Your food, water and workouts stay on this device.</p>
  <label>Email<input type=email name=email autocomplete=username required></label>
  <label>Win the Day password<input type=password name=password autocomplete=current-password minlength=8 required></label>
  <button class=primary>Sign in</button><button class=soft name=create value=yes>Create account</button>
@@ -748,13 +799,13 @@ function watchPanel(){
  try{
  const s=await request(create?'/auth/v1/signup':'/auth/v1/token?grant_type=password',Object.fromEntries(new FormData(form)))
  if(!s?.access_token){note.textContent='Check your email for confirmation, then return here to sign in.';return}
- setSession(s);modal.close();watchPanel();refreshSteps()
+ setSession(s);modal.close();if(accountOnly)weightAccount();else watchPanel();refreshSteps()
  }catch(err){note.textContent=err.message}
  }
  return
  }
  $('#sync').onclick=refreshSteps
- $('#logout').onclick=()=>{request('/auth/v1/logout?scope=local',{},true).catch(()=>{});setSession(null);modal.close();render()}
+ $('#logout').onclick=signOut
  async function pair(remove){
  if(!confirm(remove?'Disable your current Shortcut?':'This replaces any previous Shortcut token. Continue?'))return
  try{
