@@ -67,7 +67,7 @@ function weightValue(entry,unit){
  if(entry.unit===unit)return entry.value
  return entry.unit==='lb'?entry.value*0.45359237:entry.value/0.45359237
 }
-async function weightRPC(name,body={}){
+async function accountRPC(name,body={}){
  const account=session?.email
  await ensureSession()
  if(!account||session?.email!==account)throw Error()
@@ -80,17 +80,19 @@ function weightAccount(){
  if(!session){watchPanel(true);return}
  const hasLocal=Object.keys(weightLog().days).length>0
  show('Win the Day account',`<p>Signed in as ${esc(session.email)}</p>
- <p>Weigh-ins sync with Supabase. Food, water and workouts stay on this device.</p>
+ <p>Weigh-ins and daily notes sync with Supabase. Food, water and workouts stay on this device.</p>
+ ${Object.keys(data.notes||{}).length?'<button type=button class=soft id=importNotes>Import device notes</button><small>Copies missing dates only. Local originals stay on this device.</small>':''}
  ${hasLocal?'<button type=button class=soft id=bringWeights>Import device weigh-ins</button><small>Copies missing dates only. Existing cloud readings and local originals stay unchanged.</small>':''}
  <button type=button id=accountLogout>Sign out on this device</button>`,()=>{})
  form.oninput=null
  $('#accountLogout').onclick=signOut
+ if(Object.keys(data.notes||{}).length)$('#importNotes').onclick=importNotes
  if(hasLocal)$('#bringWeights').onclick=async ev=>{
   const b=ev.currentTarget
   if(!confirm('Copy weigh-ins from this device into '+session.email+'? Existing cloud dates will be skipped.'))return
   b.disabled=true
   try{
-   const count=await weightRPC('import_weights',{p_rows:weightLog().days})
+   const count=await accountRPC('import_weights',{p_rows:weightLog().days})
    if(b.isConnected)b.textContent=count?'Imported '+count+' readings':'No missing dates'
   }catch{b.disabled=false;b.textContent='Import failed. Retry'}
  }
@@ -104,7 +106,7 @@ async function loadWeights(callback){
  if(!session){weightAccount();return}
  const d=weightDialog('Weigh-ins','<p>Loading from Supabase…</p>')
  try{
-  const days=await weightRPC('weight_log')
+  const days=await accountRPC('weight_log')
   if(privateView!==d)return
   const latest=Object.keys(days).sort().at(-1)
   callback({days,unit:days[latest]?.unit||'lb'})
@@ -157,7 +159,7 @@ if(typeof window!=='undefined'){
   const fresh=JSON.parse(event.newValue||'null')
   if(fresh?.email!==session?.email){hideWeight();modal.close();stepsByDay={};syncNote=''}
   session=fresh
-  render()
+  resetNotes();syncNotes();render()
  })
 }
 function weighIn(k,back=''){
@@ -189,7 +191,7 @@ function showReading(log,k,back){
   f.dataset.busy='yes'
   d.querySelector('[role=alert]').textContent='Saving…'
   try{
-   await weightRPC('write_weight',{p_day:k,p_amount:value,p_unit:f.elements.unit.value})
+   await accountRPC('write_weight',{p_day:k,p_amount:value,p_unit:f.elements.unit.value})
    if(privateView!==d)return
    hideWeight()
    if(back)weightReport(back)
@@ -356,11 +358,36 @@ function checkLocalDay(){
 }
 
 icons.Note='M14 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M18 2l4 4-11 11-5 1 1-5zM15 5l4 4'
+let noteDates={},noteVersion=0,noteError=false
+function visibleNotes(){return session?noteDates:data.notes||{}}
+function resetNotes(){noteDates={};noteVersion++;noteError=false}
+async function syncNotes(){
+ if(!session)return
+ const version=++noteVersion
+ try{
+  const dates=await accountRPC('note_days')
+  if(version!==noteVersion)return
+  noteDates=Object.fromEntries(dates.map(k=>[k,true]))
+  noteError=false
+ }catch{if(version!==noteVersion)return;noteError=true}
+ render()
+}
+async function importNotes(ev){
+ const b=ev.currentTarget
+ if(!confirm('Copy local notes to '+session.email+'? Dates already in your account will be skipped. Original notes remain on this device.'))return
+ b.disabled=true
+ try{
+  const count=await accountRPC('import_notes',{p_notes:data.notes})
+  if(b.isConnected)b.textContent=count?'Imported '+count+' notes':'No missing dates'
+  await syncNotes()
+ }catch{b.disabled=false;b.textContent='Import failed. Retry'}
+}
 function notesCard(k){
- const saved=!!data.notes?.[k]
+ const saved=!!visibleNotes()[k]
  return `<article class="dailyNotes"><div class=line><h2>${icon('Note')} Daily notes</h2>
- <button class=soft onclick="editNote('${k}')">${saved?'View / edit':'Add note'}</button></div>
- <p>${saved?'Note saved · '+pretty(k):'How did you feel? What was hard? What went well?'}</p></article>`
+ <button class=soft onclick="editNote('${k}')">${saved?'View / edit':session&&noteError?'Open note':'Add note'}</button></div>
+ <p>${session&&noteError?'Unable to refresh notes. Open a note to retry.':saved?'Note saved · '+pretty(k):'How did you feel? What was hard? What went well?'}</p>
+ ${!session?'<button class=plain onclick="weightAccount()">Sign in to sync notes</button>':Object.keys(data.notes||{}).some(k=>!noteDates[k])?'<button class=plain onclick="weightAccount()">Import device notes</button>':''}</article>`
 }
 function storeNote(k,raw){
  const d=structuredClone(data)
@@ -369,25 +396,59 @@ function storeNote(k,raw){
  else delete d.notes[k]
  save(d)
 }
-function editNote(k){
- const original=data.notes?.[k]||''
+async function editNote(k){
+ const user=session?.email
+ if(!user)return noteEditor(k,data.notes?.[k]||'',null,null)
+ show('Daily notes','<p id=loadingNote>Opening note…</p>',()=>{})
+ form.oninput=null
+ const waiting=$('#loadingNote')
+ try{
+  const row=await accountRPC('read_note',{p_day:k})
+  if(!modal.open||waiting!==$('#loadingNote')||session?.email!==user)return
+  noteEditor(k,row.body||'',row.revision||null,user)
+ }catch{waiting.textContent='Could not load this note. Check your connection or sign in again.'}
+}
+function noteEditor(k,original,revision,user){
  show('Daily notes',`<label for=journal>${pretty(k)}</label>
  <textarea id=journal name=journal rows=8 maxlength=5000 placeholder="How did you feel? Any challenges or accomplishments?" required>${esc(original)}</textarea>
- <small>Saved on this device and included in exported backups. Notes don’t affect your daily score.</small>
+ <small>${user?'Saved to your Win the Day account.':'Saved on this device and included in exported backups.'} Notes don’t affect your daily score.</small>
  <button class=primary>Save note</button>
  ${original?'<button id=deleteNote type=button class=danger>Delete note</button>':''}`,v=>{
  if(!v.journal.trim())return $('#notice').textContent='Enter a note before saving.'
- storeNote(k,v.journal)
+ return commitNote(v.journal.trim())
  })
+ const field=$('#journal')
+ if(typeof window!=='undefined')modal.addEventListener('close',()=>{if(!modal.open&&field===$('#journal')){form.replaceChildren();form.onsubmit=null}},{once:true})
+ async function commitNote(body){
+  if(!user)return storeNote(k,body)
+  if(field.readOnly||user!==session?.email)return
+  field.readOnly=true
+  const buttons=form.querySelectorAll('button')
+  buttons.forEach(b=>b.disabled=true)
+  const active=()=>field===$('#journal')&&modal.open
+  $('#notice').textContent='Saving…'
+  try{
+   const ok=await accountRPC('save_note',{p_day:k,p_body:body||null,p_revision:revision})
+   if(!ok){
+    if(active())$('#notice').textContent='This note changed elsewhere. Copy any edits, then reopen it to see the latest version.'
+    return
+   }
+   noteVersion++
+   if(body)noteDates[k]=true
+   else delete noteDates[k]
+   if(active())modal.close()
+   render()
+  }catch{if(active())$('#notice').textContent='Could not confirm the save. Keep this open and retry when connected.'}
+  finally{field.readOnly=false;buttons.forEach(b=>b.disabled=false)}
+ }
  form.oninput=null
- if(original)$('#deleteNote').onclick=()=>{if(confirm('Delete the note for '+pretty(k)+'?'))storeNote(k,'')}
- if(!original)$('#journal').focus()
+ if(original)$('#deleteNote').onclick=()=>{if(confirm('Delete the note for '+pretty(k)+'?'))commitNote('')}
+ if(!original)field.focus()
 }
-
 function render(){
 $('nav').innerHTML=['Today','History','Reports','Settings'].map((x,i)=>`<button aria-label="${x}" class="${i===Number(historyMode)?'on':''}" onclick="${["go(today())","historyMode=true;render()", "historyMode=2;render()", "settings()"][i]}">${icon(x)}<span>${x}</span></button>`).join('')
 if(historyMode===2)return reportPage()
-if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay),...Object.keys(reminder.done),...Object.keys(data.notes||{})])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}${data.notes?.[k]?'<small class=noteFlag>✎ Note saved</small>':''}${reminder.done[k]?'<small>✓ GLP-1 taken</small>':''}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
+if(historyMode){$('main').innerHTML='<h1 class=date>History</h1>'+ ([...new Set([...Object.keys(data.days),...Object.keys(stepsByDay),...Object.keys(reminder.done),...Object.keys(visibleNotes())])].sort().reverse().map(k=>{let a=data.days[k]||[];return `<button class=hist onclick="go('${k}')"><div>${pretty(k)}${visibleNotes()[k]?'<small class=noteFlag>✎ Note saved</small>':''}${reminder.done[k]?'<small>✓ GLP-1 taken</small>':''}<small>${fmt(total('Water',a))} fl oz · ${fmt(total('Exercise',a))} min · ${fmt(stepsByDay[k]?.steps??total('Steps',a))} steps</small></div>${fmt(total('Food',a))} kcal</button>`}).join('')||'<article>Your first entry will appear here. Choose a date on the dashboard to log a previous day.</article>');return}
 let a=data.days[day]||[],g=goalsFor(day),cal=total('Food',a)
 function block(k,i){
 let reading=k==="Steps"&&stepsByDay[day],n=reading?reading.steps:total(k,a),[ink,tint]=colors[i].split(' '),meal=i>=3
@@ -635,7 +696,7 @@ function plannerResults(p){
  form.oninput()
 }
 
-function settings(){show('Settings',`<button class=soft type=button onclick="weightAccount()">Account &amp; sync</button><button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Weigh-ins sync to your account. Daily notes and other manual logs stay on this device and are included in exported backups. Backups exclude weigh-ins, Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
+function settings(){show('Settings',`<button class=soft type=button onclick="weightAccount()">Account &amp; sync</button><button class=soft type=button onclick="reminderSettings()">GLP-1 reminder · ${reminderSummary()}</button><h2>Daily goals</h2><p>Goal changes apply from today onward. Exercise stays separate from calories eaten.</p><button type=button class=soft onclick="calculator()">Calorie calculator</button>${['Food',...types].map((k,i)=>num(k,['Calories (kcal)','Water (fl oz)','Exercise (min)','Steps'][i],data.goals[k])).join('')}${saveButton}<button type=button class=soft onclick="modal.close();watchPanel()">Apple Watch sync</button><h2>USDA food search</h2><div id=connection></div><h2>Backup</h2><p>Signed-in notes and weigh-ins sync to your account. Backups include device-only notes, not cloud notes. Backups exclude weigh-ins, Watch data and GLP-1 reminders and checkmarks. Clearing its data removes them. USDA receives only your search terms from the log form.</p><button type=button class=soft onclick="backup()">Export backup</button><label>Restore from backup<input type=file accept=".json" onchange="restore(this.files[0])"></label>`,v=>{let d=structuredClone(data);for(let k in d.goals){if(!(v[k]>0))return $('#notice').textContent='Goals must be positive.';d.goals[k]=+v[k]}saveGoals(d)});form.oninput=null;connection($("#connection"))}
 function backup(){let a=document.createElement('a');a.download='Win-the-Day-'+today()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 async function restore(f){if(!f)return;try{let d=JSON.parse(await f.text()),valid=n=>Number.isFinite(n)&&n>=0&&n<=1000000
 if(![...types,'Food'].every(k=>valid(d.goals[k])&&d.goals[k]>0)||Array.isArray(d.days)||typeof d.days!='object'||!Object.entries(d.days).every(([k,a])=>/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(a)&&a.every(e=>valid(e.amount)&&e.amount>0&&(types.includes(e.kind)||meals.includes(e.kind)&&valid(e.cal)&&typeof e.unit=='string')&&(!e.name||typeof e.name=='string')&&(!e.burn||valid(e.burn)))))throw Error()
@@ -647,7 +708,7 @@ d.favorites??=data.favorites||[]
 if(!Array.isArray(d.favorites)||!d.favorites.every(e=>meals.includes(e.kind)&&typeof e.name==='string'&&e.name.trim()&&typeof e.unit==='string'&&e.unit.trim()&&valid(e.cal)&&valid(e.amount)&&e.amount>0))throw Error()
 d.notes??=data.notes||{}
 if(typeof d.notes!=='object'||Array.isArray(d.notes)||!Object.entries(d.notes).every(([k,v])=>/^\d{4}-\d\d-\d\d$/.test(k)&&localKey(date(k))===k&&typeof v==='string'&&v.trim()&&v.length<=5000))throw Error()
-if(confirm('Replace current entries, notes, favorites and goals with this backup?'))save(d)
+if(confirm('Replace current entries, device-only notes, favorites and goals with this backup?'))save(d)
 }catch{$('#notice').textContent='Invalid Win the Day backup.'}}
 document.addEventListener('visibilitychange',checkLocalDay)
 setInterval(checkLocalDay,30000)
@@ -771,7 +832,7 @@ function setSession(s){
  if(s){
  session={access_token:s.access_token,refresh_token:s.refresh_token,until:Date.now()+s.expires_in*1000,email:s.user.email}
  localStorage.setItem(sessionKey,JSON.stringify(session))
- }else{session=null;localStorage.removeItem(sessionKey);stepsByDay={};syncNote=''}
+ }else{resetNotes();session=null;localStorage.removeItem(sessionKey);stepsByDay={};syncNote=''}
 }
 let renewal
 async function ensureSession(){
@@ -815,7 +876,7 @@ function watchPanel(accountOnly=false){
  <ul><li>p_token (Text) — your private token</li><li>p_steps (Number) — Sum</li><li>p_measured_at (Text) — Formatted Date</li></ul>
  <p>Run it once while unlocked, then refresh steps here. After it works, add a Time of Day automation to run the shortcut daily. Check the reading time after scheduled runs.</p></details>
  <button type=button class=danger id=revoke>Revoke Shortcut token</button><button type=button id=logout>Sign out on this device</button>`:`
- <p>Sign in to sync weigh-ins across devices. Apple Watch setup is optional. Your food, water and workouts stay on this device.</p>
+ <p>Sign in to sync notes and weigh-ins across devices. Apple Watch setup is optional. Your food, water and workouts stay on this device.</p>
  <label>Email<input type=email name=email autocomplete=username required></label>
  <label>Win the Day password<input type=password name=password autocomplete=current-password minlength=8 required></label>
  <button class=primary>Sign in</button><button class=soft name=create value=yes>Create account</button>
@@ -830,7 +891,7 @@ function watchPanel(accountOnly=false){
  try{
  const s=await request(create?'/auth/v1/signup':'/auth/v1/token?grant_type=password',Object.fromEntries(new FormData(form)))
  if(!s?.access_token){note.textContent='Check your email for confirmation, then return here to sign in.';return}
- setSession(s);modal.close();if(accountOnly)weightAccount();else watchPanel();refreshSteps()
+ setSession(s);resetNotes();syncNotes();modal.close();if(accountOnly)weightAccount();else watchPanel();refreshSteps()
  }catch(err){note.textContent=err.message}
  }
  return
@@ -850,10 +911,11 @@ function watchPanel(accountOnly=false){
  $('#pair').onclick=()=>pair(false)
  $('#revoke').onclick=()=>pair(true)
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshSteps()})
-setInterval(()=>{if(!document.hidden)refreshSteps()},300000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshSteps();syncNotes()}})
+setInterval(()=>{if(!document.hidden){refreshSteps();syncNotes()}},300000)
 
 render()
 refreshSteps()
+syncNotes()
 
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{})
