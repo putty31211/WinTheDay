@@ -103,25 +103,28 @@ function cacheProduct(d,p){
 function scanFood(){
  const owner=$('#productInfo'),dialog=document.createElement('dialog')
  dialog.innerHTML='<div class=line><h2>Scan barcode</h2><button class=soft aria-label="Close scanner">✕</button></div>'+
- '<form><video muted playsinline autoplay></video><p role=status>Hold the barcode horizontally in the center.</p>'+
+ '<form><div class=viewfinder><video muted playsinline autoplay></video></div><p role=status>Center the whole barcode inside the frame.</p>'+
  '<label>Or enter barcode digits<input inputmode=numeric required maxlength=24 autocomplete=off placeholder="Include all digits"></label>'+
- '<button class=primary>Look up food</button></form>'
+ '<button class=primary>Look up food</button></form>'+
+ '<button class=soft id=usePhoto>Scan from photo</button><input type=file accept="image/*" hidden>'
  document.body.append(dialog)
  const video=dialog.querySelector('video'),status=dialog.querySelector('p'),input=dialog.querySelector('input')
  const control=new AbortController(),signal=control.signal
- let stream,timer,busyScan=false
+ let stream,timer,busyScan=false,version=0,choosing=false
+ const photo=dialog.querySelector('[type=file]'),pick=dialog.querySelector('#usePhoto')
+ const finder=video.parentElement
  function stop(){
-  clearTimeout(timer)
+  version++;clearTimeout(timer)
   stream?.getTracks().forEach(t=>t.stop())
   video.srcObject=null
-  video.hidden=true
+  finder.hidden=true
  }
  function close(){
   control.abort();stop();dialog.close();dialog.remove()
   document.removeEventListener('visibilitychange',hide)
   modal.removeEventListener('close',close)
  }
- function hide(){if(document.hidden)close()}
+ function hide(){if(document.hidden&&!choosing)close()}
  dialog.querySelector('button').onclick=close
  dialog.oncancel=ev=>{ev.preventDefault();close()}
  document.addEventListener('visibilitychange',hide)
@@ -130,7 +133,7 @@ function scanFood(){
   if(busyScan||signal.aborted)return
   const code=retailCode(raw)
   if(!code){status.textContent='Check the barcode length and digits, including leading zeros.';return}
-  busyScan=true;stop()
+  busyScan=true;pick.hidden=true;stop()
   input.value=code;input.disabled=true;dialog.querySelector('.primary').disabled=true
   status.textContent='Looking up '+code+'…'
   const p=await findProduct(code,signal).catch(()=>({code,source:'Manual',unit:'1 serving',failed:true}))
@@ -151,25 +154,76 @@ function scanFood(){
   stop()
   if(!busyScan)status.textContent='Camera unavailable. Allow camera access or enter the digits below.'
  }
- function frame(){
-  if(signal.aborted||busyScan)return
-  try{
-   if(video.readyState>=2&&video.videoWidth){
-    const w=video.videoWidth,h=Math.min(video.videoHeight,Math.round(w*.32))
-    canvas.width=w;canvas.height=h
-    ctx.drawImage(video,0,(video.videoHeight-h)/2,w,h,0,0,w,h)
-    const code=retailCode(window.readRetailCode(ctx.getImageData(0,0,w,h)))
-    if(code&&!input.value)return submit(code)
-   }
-   timer=setTimeout(frame,220)
-  }catch{unavailable()}
+ async function decode(image){
+  let raw=''
+  try{raw=await window.decodeRetail(image)}catch{}
+  return retailCode(raw)||retailCode(window.readRetailCode(image))
  }
  async function camera(){
+  const id=++version
+  const current=()=>id===version&&!signal.aborted&&!busyScan
+  let count=0
+  async function frame(){
+   if(!current())return
+   try{
+    if(video.readyState>=2&&video.videoWidth&&!input.value){
+     const w=video.videoWidth,h=video.videoHeight
+     // Match the preview's center crop and periodically check the whole sensor.
+     const height=count%4===3?h:Math.min(h,Math.round(w*.75))
+     if(canvas.width!==w)canvas.width=w
+     if(canvas.height!==height)canvas.height=height
+     ctx.drawImage(video,0,(h-height)/2,w,height,0,0,w,height)
+     const code=await decode(ctx.getImageData(0,0,w,height))
+     if(!current())return
+     if(code&&!input.value)return submit(code)
+     if(++count===22)status.textContent='Move back until the bars look sharp. Try a photo if the code is still hard to read.'
+    }
+   }catch{status.textContent='Could not read the preview. Try a photo or enter the digits.'}
+   if(current())timer=setTimeout(frame,145)
+  }
   try{
-   stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false})
-   if(signal.aborted||busyScan)return stop()
+   const cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})
+   if(!current())return cameraStream.getTracks().forEach(t=>t.stop())
+   stream=cameraStream
+   const track=stream.getVideoTracks()[0]
+   if(track.getCapabilities?.().focusMode?.includes('continuous'))track.applyConstraints({advanced:[{focusMode:'continuous'}]}).catch(()=>{})
+   finder.hidden=false
+   video.muted=true;video.playsInline=true
    video.srcObject=stream;await video.play();frame()
-  }catch{unavailable()}
+  }catch{if(current())unavailable()}
+ }
+ pick.onclick=()=>{
+  if(pick.dataset.retry){
+   delete pick.dataset.retry;pick.textContent='Scan from photo'
+   status.textContent='Center the whole barcode inside the frame.'
+   camera();return
+  }
+  choosing=true;stop()
+  pick.dataset.retry='1';pick.textContent='Restart camera'
+  photo.value='';photo.click()
+ }
+ photo.oncancel=()=>{choosing=false;if(!signal.aborted)pick.click()}
+ photo.onchange=async()=>{
+  choosing=false
+  const file=photo.files[0]
+  if(!file||signal.aborted)return
+  status.textContent='Reading photo…'
+  pick.disabled=true
+  const url=URL.createObjectURL(file)
+  try{
+   const img=new Image()
+   img.src=url;await img.decode()
+   const scale=Math.min(1,2400/Math.max(img.width,img.height))
+   canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale)
+   ctx.drawImage(img,0,0,canvas.width,canvas.height)
+   const code=await decode(ctx.getImageData(0,0,canvas.width,canvas.height))
+   if(code)return submit(code)
+   status.textContent='No barcode found. Try a closer photo with all the bars visible.'
+  }catch{status.textContent='Could not read this photo. Try another or enter the digits.'}
+  finally{
+   URL.revokeObjectURL(url)
+   pick.disabled=false;delete pick.dataset.retry;pick.textContent='Try another photo'
+  }
  }
  camera()
 }

@@ -93,12 +93,17 @@ dialog[aria-label="Weight trend"]>div:first-child{position:sticky;top:-21px;back
 #journal{resize:vertical;width:100%;border:1px solid #d9d5e7;border-radius:13px;font:inherit;line-height:1.5;padding:13px;color:inherit;min-height:140px}
 #journal:focus{outline:2px solid #7157da}
 .importBox{margin:24px 0}.importBox p{margin:16px 0}.syncWait{padding:20px 32px}#syncStatus button{font-size:14px;color:#6040d5}
-dialog video{display:block;width:100%;aspect-ratio:2;object-fit:cover;background:#15112d;border-radius:16px}
+dialog video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#15112d;border-radius:16px}
 dialog video[hidden],#productInfo:empty{display:none}
 #productInfo{display:grid;gap:12px;scroll-margin-top:15px}
 .macros{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 #productInfo .fill{overflow-wrap:anywhere}
+
+.viewfinder{position:relative}
+.viewfinder:after{content:"";position:absolute;inset:21% 6%;border:2px solid white;border-radius:12px;box-shadow:0 0 0 1px #0004;pointer-events:none}
+#usePhoto{width:100%;margin-top:12px}
+#usePhoto[hidden],.viewfinder[hidden]{display:none}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer><span id=syncStatus></span> · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>
-<script src="reader.js"></script><script src="barcode.js"></script><script src="app.js"></script></html>
+<script src="reader.js"></script><script src="fast.js"></script><script src="barcode.js"></script><script src="app.js"></script></html>
