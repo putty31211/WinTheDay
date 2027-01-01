@@ -771,15 +771,24 @@ async function lookup(){
  const r=await usda('search',{q})
  if(!current())return
  if(!r.ok){
-  box.textContent=r.message+' '
-  if(r.status===403)box.append(connectButton('Replace USDA key'))
+  const saved=savedMatches(q)
+  if(saved.length)results(saved,'From your log and favorites · USDA unavailable','')
+  else box.replaceChildren()
+  const warning=document.createElement('p')
+  warning.textContent=r.message+' '
+  box.prepend(warning)
+  if(r.status===403)warning.append(connectButton('Replace USDA key'))
   else if(r.status!==428&&r.status!==429){
    const retry=document.createElement('button')
-   retry.type='button';retry.className='soft';retry.textContent='Retry';retry.onclick=lookup;box.append(retry)
+   retry.type='button';retry.className='soft';retry.textContent='Retry';retry.onclick=lookup;warning.append(retry)
   }
   return
  }
  const list=foodMatches(r.body.foods)
+ if(!list.length){
+  const saved=savedMatches(q)
+  if(saved.length){results(saved,'From your log and favorites · No USDA calorie matches','');return}
+ }
  results(list,'USDA FoodData Central · Choose a food to log grams or servings.',r.body.foods.length?'USDA returned foods without calorie values. Try another name or enter the label manually.':'No USDA matches. Try a shorter name or enter the food manually.')
  box.scrollTop=0
 }
@@ -898,6 +907,41 @@ async function unseal(saved,password){
  const key=await derive(password,new Uint8Array(salt))
  return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:new Uint8Array(iv)},key,new Uint8Array(data)))
 }
+async function directFoodSearch(token,query,pageSize){
+ const base='https://api.nal.usda.gov/fdc/v1/foods/search'
+ for(const post of [false,true]){
+  const url=new URL(base)
+  const options={headers:{'X-Api-Key':token},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(post?14000:8500)}
+  if(post){
+   options.method='POST'
+   options.headers['Content-Type']='application/json'
+   options.body=JSON.stringify({query,pageSize})
+  }else{
+   url.searchParams.set('query',query)
+   url.searchParams.set('pageSize',String(pageSize))
+  }
+  try{
+   const response=await fetch(url,options)
+   if(!post&&[408,500,502,503,504].includes(response.status))continue
+   if(!response.ok)return {response}
+   const body=await response.json()
+   if(Array.isArray(body?.foods)||post)return {response,body}
+  }catch(err){if(post)throw err}
+ }
+}
+function savedMatches(q){
+ const terms=q.toLowerCase().split(/\s+/)
+ const all=[...(data.favorites||[]),...Object.keys(data.days).sort().reverse().flatMap(k=>data.days[k])]
+ const seen=new Set()
+ return all.filter(e=>{
+  if(!meals.includes(e.kind)||!terms.every(t=>e.name?.toLowerCase().includes(t)))return false
+  const id=JSON.stringify([e.name,e.unit,e.cal])
+  if(seen.has(id))return false
+  seen.add(id)
+  return true
+ }).slice(0,12)
+}
+
 async function usda(action,fields={}){
  let fail=(message,status=400)=>({ok:false,status,message})
  try{
@@ -911,14 +955,10 @@ async function usda(action,fields={}){
  }
  if(!token)return fail('Connect or unlock USDA to search.',428)
  if(!/^[a-zA-Z0-9]{40}$/.test(token))return fail('Enter your full 40-character USDA API key.')
- const url=new URL('https://api.nal.usda.gov/fdc/v1/foods/search')
- url.searchParams.set('query',connecting?'apple':fields.q)
- url.searchParams.set('pageSize',connecting?'1':'25')
- const response=await fetch(url,{headers:{'X-Api-Key':token},credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(14000)})
+ const {response,body}=await directFoodSearch(token,connecting?'apple':fields.q,connecting?1:25)
  if([401,403].includes(response.status))return fail('USDA rejected this key. Check the key and try again.',403)
  if(response.status===429)return fail('USDA search limit reached. Try again later.',429)
  if(!response.ok)return fail('USDA returned an error ('+response.status+'). Try again shortly.',response.status)
- const body=await response.json()
  if(!Array.isArray(body?.foods)||(connecting&&!body.foods.length))return fail('USDA returned an unexpected response. Please retry.',502)
  if(connecting){
   if(fields.password){
