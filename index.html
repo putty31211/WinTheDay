@@ -84,6 +84,14 @@ form #basisLabel[hidden]{display:none}
 .weightStats b{display:block;font-size:21px;margin-top:4px}
 .weightTools{margin:16px 0}
 dialog[aria-label="Weight trend"]>div:first-child{position:sticky;top:-21px;background:white;padding:8px 0;z-index:1}
+
+.dailyNotes{margin-top:18px}
+.dailyNotes h2{display:flex;gap:9px;align-items:center}
+.dailyNotes svg,.noteFlag{color:#6040d5}
+.dailyNotes p{margin-top:7px}
+.dailyNotes button{font-size:14px;flex:none}
+#journal{resize:vertical;width:100%;border:1px solid #d9d5e7;border-radius:13px;font:inherit;line-height:1.5;padding:13px;color:inherit;min-height:140px}
+#journal:focus{outline:2px solid #7157da}
 </style>
 <header><strong><img src="icon.svg" alt="">Win the Day</strong><nav></nav></header><main></main><footer>Weigh-ins sync when signed in · Back up your log in Settings</footer>
 <aside id=foodToast hidden role=status><span></span><button>Undo</button></aside><dialog><div class=line><h2 id=title></h2><button class=soft onclick="modal.close()" aria-label="Close">✕</button></div><form></form><p id=notice role=alert></p></dialog>
